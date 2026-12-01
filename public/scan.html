@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
 <title>MDoScan Scanner</title>
-<meta name="description" content="Scan the cover of a printed assignment or lab file with your phone camera and save the details as JSON, with CSV download.">
+<meta name="description" content="Sign in with Google, scan the cover of a printed assignment or lab file with your phone camera, and keep your own records as JSON with CSV download.">
 <meta name="theme-color" content="#2457d6">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📄</text></svg>">
 <style>
@@ -66,14 +66,23 @@ details{margin:6px 0 10px}summary{color:var(--muted);font-size:14px;font-weight:
 <body>
 <div class="wrap">
   <header><h1>📄 MDoScan</h1><button id="sndBtn" class="btn ghost sm" title="Scan beep on/off">🔊</button><a href="./">Home</a></header>
+  <div id="who" class="card hide" style="display:flex;align-items:center;gap:10px;padding:10px 12px">
+    <img id="avatar" alt="" referrerpolicy="no-referrer" style="width:32px;height:32px;border-radius:50%;background:var(--soft)">
+    <div style="flex:1;min-width:0"><b id="uName" style="display:block;font-size:14.5px"></b><span id="uEmail" class="muted" style="display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></span></div>
+    <button class="btn sm" id="signOut">Sign out</button>
+  </div>
 
-  <!-- passcode -->
-  <div id="gate" class="card hide">
-    <b>Enter your passcode</b>
-    <p class="muted">Only people with the passcode can scan and see records. It is remembered on this device.</p>
-    <div class="f"><input id="pass" type="password" autocomplete="current-password" placeholder="xxxx-xxxx-xxxx"></div>
-    <button class="btn pri" id="passBtn" style="width:100%">Unlock</button>
-    <div id="passMsg" class="note bad hide" style="margin-top:10px"></div>
+  <!-- sign-in -->
+  <div id="gate" class="card hide" style="text-align:center;padding:26px 16px">
+    <div style="font-size:40px">📄</div>
+    <b style="font-size:18px">Sign in to scan</b>
+    <p class="muted">Sign in with your Google account. Your scans are private: only you can see and download your own records.</p>
+    <div id="gbtn" style="display:flex;justify-content:center;min-height:44px;margin:14px 0 6px"></div>
+    <div id="devLogin" class="hide" style="margin-top:14px;text-align:left">
+      <div class="note warn">Local test mode: sign in with any email (only on localhost).</div>
+      <div class="row"><input id="devEmail" class="search" style="margin:0" placeholder="test@example.com"><button class="btn" id="devBtn" style="flex:0 0 auto">Sign in</button></div>
+    </div>
+    <div id="gateMsg" class="note bad hide" style="margin-top:12px;text-align:left"></div>
   </div>
 
   <div id="main" class="hide">
@@ -131,8 +140,8 @@ details{margin:6px 0 10px}summary{color:var(--muted);font-size:14px;font-weight:
         <div id="list"></div>
       </div>
       <div class="card"><b style="font-size:15px">Backup</b>
-        <p class="muted">Records are stored online as JSON (Cloudflare). Download a JSON or CSV copy any time. A JSON backup can be restored here.</p>
-        <div class="row"><label class="btn" style="cursor:pointer">⬆ Restore JSON<input type="file" id="imp" accept=".json,application/json" class="hide"></label><button class="btn ghost" id="logout">Lock this device</button></div>
+        <p class="muted">Your records are stored online as JSON (Cloudflare), separately for each signed-in account. Download a JSON or CSV copy any time. A JSON backup can be restored into your account here.</p>
+        <div class="row"><label class="btn" style="cursor:pointer">⬆ Restore JSON<input type="file" id="imp" accept=".json,application/json" class="hide"></label></div>
       </div>
     </section>
   </div>
@@ -143,9 +152,10 @@ details{margin:6px 0 10px}summary{color:var(--muted);font-size:14px;font-weight:
 const $=id=>document.getElementById(id);
 const FIELDS=['type','courseCode','subject','name','sap','batch','github','title','roll','coverDate','remarks'];
 const STICKY=['type','courseCode','subject','title'];
-const LS={key:'mdoscan-key',cache:'mdoscan-cache',queue:'mdoscan-queue',sound:'mdoscan-sound',lock:'mdoscan-sticky'};
+const LS={cache:'mdoscan-cache',queue:'mdoscan-queue',sound:'mdoscan-sound',lock:'mdoscan-sticky'};
 const ls={get(k,d){try{const v=localStorage.getItem(k);return v==null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}},del(k){try{localStorage.removeItem(k)}catch(e){}}};
-let KEY=ls.get(LS.key,''), records=ls.get(LS.cache,[]), queue=ls.get(LS.queue,[]);
+let USER=null, records=[], queue=[];
+const ukey=k=>k+':'+(USER?USER.email:'');   // per-account cache on this device
 let img=null, rot=0, current=null, sticky=ls.get(LS.lock,null), recent=[];
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function toast(m){const t=$('toast');t.textContent=m;t.classList.add('on');clearTimeout(t._h);t._h=setTimeout(()=>t.classList.remove('on'),2600)}
@@ -169,32 +179,60 @@ $('sndBtn').onclick=()=>{soundOn=!soundOn;ls.set(LS.sound,soundOn);drawSnd();if(
 
 /* ---------- API ---------- */
 async function api(path,opt={}){
-  const r=await fetch('/api/'+path,{...opt,headers:{'x-mdoscan-key':KEY,...(opt.body?{'content-type':'application/json'}:{}),...(opt.headers||{})}});
-  if(r.status===401){lockOut('Wrong passcode');throw new Error('Wrong passcode')}
+  const r=await fetch('/api/'+path,{credentials:'same-origin',...opt,headers:{...(opt.body?{'content-type':'application/json'}:{}),...(opt.headers||{})}});
+  if(r.status===401&&!['login','dev-login','me'].includes(path)){showGate('Your session ended. Please sign in again.');throw new Error('signed out')}
   const ct=r.headers.get('content-type')||'';
   const data=ct.includes('json')?await r.json():await r.blob();
   if(!r.ok)throw new Error(data&&data.error||('HTTP '+r.status));
   return data;
 }
 
-/* ---------- passcode gate ---------- */
-function lockOut(msg){KEY='';ls.del(LS.key);$('main').classList.add('hide');$('gate').classList.remove('hide');if(msg){$('passMsg').textContent=msg;$('passMsg').classList.remove('hide')}}
-$('passBtn').onclick=async()=>{
-  const v=$('pass').value.trim();if(!v)return;KEY=v;$('passBtn').disabled=true;
-  try{await api('ping');ls.set(LS.key,KEY);start()}catch(e){if(e.message!=='Wrong passcode'){$('passMsg').textContent='Could not reach the server: '+e.message;$('passMsg').classList.remove('hide')}}
-  finally{$('passBtn').disabled=false}
+/* ---------- Google sign-in ---------- */
+let gisReady=false;
+function gateMsg(m){$('gateMsg').textContent=m||'';$('gateMsg').classList.toggle('hide',!m)}
+async function showGate(msg){
+  USER=null;records=[];queue=[];
+  $('main').classList.add('hide');$('who').classList.add('hide');$('gate').classList.remove('hide');gateMsg(msg);
+  let cfg={};try{cfg=await api('config')}catch(e){gateMsg('Cannot reach the server. Check your internet connection.');return}
+  $('devLogin').classList.toggle('hide',!cfg.devLogin);
+  if(!cfg.clientId){if(!cfg.devLogin)gateMsg('Google sign-in is not configured on the server yet.');return}
+  const init=()=>{google.accounts.id.initialize({client_id:cfg.clientId,callback:onCredential,auto_select:true,ux_mode:'popup',itp_support:true});
+    google.accounts.id.renderButton($('gbtn'),{theme:'filled_blue',size:'large',shape:'pill',text:'signin_with',width:280});gisReady=true};
+  if(window.google&&google.accounts)init();
+  else{const sc=document.createElement('script');sc.src='https://accounts.google.com/gsi/client';sc.async=true;sc.onload=init;
+    sc.onerror=()=>gateMsg('Could not load Google sign-in. Check your connection or ad-blocker.');document.head.appendChild(sc)}
+}
+async function onCredential(resp){
+  gateMsg('');
+  try{const d=await api('login',{method:'POST',body:JSON.stringify({credential:resp.credential})});start(d.user)}
+  catch(e){gateMsg(e.message)}
+}
+$('devBtn').onclick=async()=>{try{const d=await api('dev-login',{method:'POST',body:JSON.stringify({email:$('devEmail').value.trim()})});start(d.user)}catch(e){gateMsg(e.message)}};
+$('signOut').onclick=async()=>{
+  if(queue.length&&!confirm(queue.length+' scan(s) have not uploaded yet and will be lost. Sign out anyway?'))return;
+  try{await api('logout',{method:'POST'})}catch(e){}
+  ls.del(ukey(LS.cache));ls.del(ukey(LS.queue));   // don't leave student data on a shared phone
+  if(window.google&&google.accounts)google.accounts.id.disableAutoSelect();
+  recent=[];drawRecent();showGate('');
 };
-$('pass').addEventListener('keydown',e=>{if(e.key==='Enter')$('passBtn').click()});
-$('logout').onclick=()=>{if(confirm('Remove the passcode and cached records from this device?')){ls.del(LS.cache);records=[];lockOut('')}};
 
-function start(){$('gate').classList.add('hide');$('main').classList.remove('hide');drawStats();drawList();refresh();flushQueue()}
+function start(user){
+  USER=user;records=ls.get(ukey(LS.cache),[]);queue=ls.get(ukey(LS.queue),[]);
+  // one-time clean-up of the old passcode version: unsent scans move into this account, the rest is removed
+  const oldQ=ls.get('mdoscan-queue',[]);if(Array.isArray(oldQ)&&oldQ.length){queue=queue.concat(oldQ);ls.set(ukey(LS.queue),queue)}
+  ['mdoscan-key','mdoscan-cache','mdoscan-queue'].forEach(k=>ls.del(k));
+  $('uName').textContent=user.name||user.email;$('uEmail').textContent=user.email;
+  if(user.picture)$('avatar').src=user.picture;else $('avatar').removeAttribute('src');
+  $('gate').classList.add('hide');$('who').classList.remove('hide');$('main').classList.remove('hide');
+  drawStats();drawList();refresh();flushQueue();
+}
 
 /* ---------- records ---------- */
 async function refresh(){
   try{const d=await api('records');
     // keep local copies of very recent saves that the store may not list yet
     const ids=new Set(d.records.map(r=>r.id));const fresh=records.filter(r=>!ids.has(r.id)&&Date.now()-new Date(r.scannedAt).getTime()<120000);
-    records=fresh.concat(d.records);ls.set(LS.cache,records);drawStats();drawList();
+    records=fresh.concat(d.records);ls.set(ukey(LS.cache),records);drawStats();drawList();
   }catch(e){}
 }
 function todayStr(){const d=new Date();return String(d.getDate()).padStart(2,'0')+'/'+String(d.getMonth()+1).padStart(2,'0')+'/'+d.getFullYear()}
@@ -203,7 +241,7 @@ function drawStats(){const t=todayStr();$('sTotal').textContent=records.length;$
 async function flushQueue(){
   if(!queue.length)return;const left=[];
   for(const q of queue){try{const d=await api('records',{method:'POST',body:JSON.stringify({record:q})});records.unshift(d.record)}catch(e){left.push(q)}}
-  queue=left;ls.set(LS.queue,queue);ls.set(LS.cache,records);drawStats();drawList();
+  queue=left;ls.set(ukey(LS.queue),queue);ls.set(ukey(LS.cache),records);drawStats();drawList();
 }
 window.addEventListener('online',flushQueue);
 
@@ -274,21 +312,21 @@ $('form').onsubmit=async e=>{
   $('saveBtn').disabled=true;$('saveBtn').textContent='Saving…';
   try{
     const d=await api('records',{method:'POST',body:JSON.stringify({record:f})});
-    records.unshift(d.record);ls.set(LS.cache,records);
+    records.unshift(d.record);ls.set(ukey(LS.cache),records);
     beep(d.record.duplicate?'warn':'saved');toast(d.record.duplicate?'Saved (duplicate)':'Saved ✓');
     recent.unshift(d.record);
   }catch(err){
-    if(err.message==='Wrong passcode')return;
+    if(err.message==='signed out')return;
     // offline: keep it on the phone and upload later
     const local={...f,id:'local-'+Date.now(),scanDate:todayStr(),scanTime:new Date().toTimeString().slice(0,8),scannedAt:new Date().toISOString(),pending:true};
-    queue.push(f);ls.set(LS.queue,queue);recent.unshift(local);beep('warn');toast('No connection: saved on phone, will upload later');
+    queue.push(f);ls.set(ukey(LS.queue),queue);recent.unshift(local);beep('warn');toast('No connection: saved on phone, will upload later');
   }finally{$('saveBtn').disabled=false;$('saveBtn').textContent='✓ Save'}
   drawRecent();drawStats();reset();
 };
 $('discard').onclick=reset;
 function reset(){current=null;img=null;rot=0;$('review').classList.add('hide');$('form').classList.add('hide');$('capture').classList.remove('hide');window.scrollTo(0,0)}
 function itemHTML(r,withDel){
-  return `<div class="it"><div><b>${esc(r.name||'—')}</b> · ${esc(r.sap)}<br><span class="m">${esc(r.type)} · ${esc(r.subject||r.courseCode)}${r.batch?' · '+esc(r.batch):''}</span>
+  return `<div class="it"><div><b>${esc(r.name||'—')}</b> · ${esc(r.sap)}<br><span class="m">${[r.type,r.subject||r.courseCode,r.batch].filter(Boolean).map(esc).join(' · ')}</span>
   ${r.github?`<br><a href="${esc(r.github)}" target="_blank" rel="noopener" class="m" style="word-break:break-all">${esc(r.github.replace(/^https:\/\//,''))}</a>`:''}
   <br><span class="m">🕒 ${esc(r.scanDate)} ${esc(r.scanTime)}</span></div>
   <div style="text-align:right">${r.pending?'<span class="chip w">waiting</span>':r.duplicate?'<span class="chip w">duplicate</span>':'<span class="chip">saved</span>'}
@@ -307,7 +345,7 @@ function drawList(){
 }
 ['q','fType','fSub'].forEach(id=>$(id).addEventListener('input',drawList));
 window.del=async id=>{if(!confirm('Delete this record?'))return;
-  try{await api('records/'+encodeURIComponent(id),{method:'DELETE'});records=records.filter(r=>r.id!==id);ls.set(LS.cache,records);drawList();drawStats();toast('Deleted')}catch(e){toast('Delete failed: '+e.message)}};
+  try{await api('records/'+encodeURIComponent(id),{method:'DELETE'});records=records.filter(r=>r.id!==id);ls.set(ukey(LS.cache),records);drawList();drawStats();toast('Deleted')}catch(e){toast('Delete failed: '+e.message)}};
 
 /* ---------- download / restore ---------- */
 async function download(fmt,btn){const t=btn.textContent;btn.disabled=true;btn.textContent='Preparing…';
@@ -324,8 +362,8 @@ $('imp').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)re
     const r=await api('import',{method:'POST',body:JSON.stringify({records:list})});toast(`Restored ${r.imported} records`);setTimeout(refresh,1500);
   }catch(err){toast('Restore failed: '+err.message)}};
 
-/* ---------- boot ---------- */
-if(KEY)start();else lockOut('');
+/* ---------- boot: already signed in? ---------- */
+api('me').then(d=>start(d.user)).catch(()=>showGate(''));
 </script>
 </body>
 </html>

@@ -1,13 +1,21 @@
+import { googleKeys, verifyGoogleIdToken, signSession, readSession, getCookie, emailAllowed } from '../_auth.js';
+
 /**
  * MDoScan API — Cloudflare Pages Function.
+ * Users sign in with Google; each user only ever sees and changes their own records.
+ *   GET    /api/config                             -> {clientId}            (public)
+ *   POST   /api/login            {credential}      -> sets session cookie   (Google ID token)
+ *   POST   /api/logout
+ *   GET    /api/me
  *   POST   /api/extract          {image: dataURL}  -> fields read from the cover (Workers AI vision)
  *   GET    /api/records                            -> {records:[...]}
  *   POST   /api/records          {record}          -> saved record (adds id, scan date & time, duplicate flag)
  *   PUT    /api/records/:id      {record}          -> updated record
  *   DELETE /api/records/:id
  *   GET    /api/export?format=json|csv             -> file download
- * Every call needs the header  x-mdoscan-key: <passcode>  (Pages secret MDOSCAN_KEY).
- * Bindings: AI (Workers AI), DATA (KV namespace).
+ * Config: GOOGLE_CLIENT_ID (var), SESSION_SECRET (secret), optional ALLOWED_EMAILS ("a@x.com, @upes.ac.in"),
+ *         optional DAILY_SCAN_LIMIT (default 300 AI reads per user per day).
+ * Bindings: AI (Workers AI), DATA (KV namespace). KV keys: u:<google-sub>:r:<record-id>, q:<sub>:<date> (daily count).
  */
 
 const MODELS = ['@cf/meta/llama-4-scout-17b-16e-instruct', '@cf/mistralai/mistral-small-3.1-24b-instruct'];
@@ -41,13 +49,6 @@ Use "" for anything not visible. Do not guess digits you cannot read. No explana
 
 const json = (data, status = 200, extra = {}) =>
   new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...extra } });
-
-function safeEqual(a, b) {
-  a = String(a || ''); b = String(b || '');
-  let diff = a.length ^ b.length;
-  for (let i = 0; i < Math.max(a.length, b.length); i++) diff |= (a.charCodeAt(i) || 0) ^ (b.charCodeAt(i) || 0);
-  return diff === 0;
-}
 
 function nowIST() {
   const d = new Date();
@@ -141,12 +142,14 @@ async function extractOne(env, image) {
   throw new Error('could not read the cover: ' + (lastErr && lastErr.message));
 }
 
-/* ---------- records in KV: one key per record, a short copy in metadata so one list() returns everything ---------- */
-async function listRecords(env) {
+/* ---------- records in KV: one key per record under the user's prefix; a short copy in metadata so one list() returns everything ---------- */
+const userPrefix = sub => `u:${sub}:r:`;
+
+async function listRecords(env, sub) {
   const out = [];
   let cursor;
   do {
-    const page = await env.DATA.list({ prefix: 'r:', cursor });
+    const page = await env.DATA.list({ prefix: userPrefix(sub), cursor });
     for (const k of page.keys) {
       if (k.metadata && k.metadata.id) out.push(k.metadata);
       else { const v = await env.DATA.get(k.name, 'json'); if (v) out.push(v); }
@@ -167,8 +170,8 @@ function metaOf(r) {
   return m;
 }
 
-async function putRecord(env, r) {
-  await env.DATA.put('r:' + r.id, JSON.stringify(r), { metadata: metaOf(r) });
+async function putRecord(env, sub, r) {
+  await env.DATA.put(userPrefix(sub) + r.id, JSON.stringify(r), { metadata: metaOf(r) });
   return r;
 }
 
@@ -181,22 +184,76 @@ function findDuplicate(records, r) {
 
 const csvCell = v => { v = String(v == null ? '' : v); return /[",\n\r]/.test(v) || /^[=+\-@]/.test(v) ? '"' + (/^[=+\-@]/.test(v) ? "'" : '') + v.replace(/"/g, '""') + '"' : v; };
 
+/* ---------- sessions ---------- */
+const COOKIE = 'mds';
+const SESSION_DAYS = 30;
+function cookieHeader(value, maxAge) {
+  return `${COOKIE}=${value}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`;
+}
+async function startSession(env, user) {
+  const exp = Math.floor(Date.now() / 1000) + SESSION_DAYS * 86400;
+  const token = await signSession({ sub: user.sub, email: user.email, name: user.name, picture: user.picture, exp }, env.SESSION_SECRET);
+  return json({ user: { email: user.email, name: user.name, picture: user.picture } }, 200, { 'set-cookie': cookieHeader(token, SESSION_DAYS * 86400) });
+}
+const isLocal = url => ['localhost', '127.0.0.1'].includes(url.hostname);
+
+async function underDailyLimit(env, sub) {
+  const limit = +(env.DAILY_SCAN_LIMIT || 300);
+  const key = `q:${sub}:${new Date().toISOString().slice(0, 10)}`;
+  const n = +(await env.DATA.get(key) || 0);
+  if (n >= limit) return false;
+  await env.DATA.put(key, String(n + 1), { expirationTtl: 172800 });
+  return true;
+}
+
 /* ---------- router ---------- */
 export async function onRequest({ request, env, params }) {
   const path = (params.path || []).join('/');
   const method = request.method;
-  if (!env.MDOSCAN_KEY) return json({ error: 'Server passcode (MDOSCAN_KEY) is not set' }, 500);
-  if (!safeEqual(request.headers.get('x-mdoscan-key'), env.MDOSCAN_KEY)) return json({ error: 'Wrong passcode' }, 401);
+  const url = new URL(request.url);
+
+  // writes must come from this site (blocks cross-site form posts)
+  if (method !== 'GET') {
+    const origin = request.headers.get('origin');
+    if (origin && new URL(origin).host !== url.host) return json({ error: 'cross-site request refused' }, 403);
+  }
 
   try {
-    if (path === 'ping') return json({ ok: true });
+    if (path === 'config') return json({ clientId: env.GOOGLE_CLIENT_ID || '', devLogin: env.DEV_LOGIN === '1' && isLocal(url) });
+
+    if (path === 'login' && method === 'POST') {
+      const { credential } = await request.json();
+      let user;
+      try { user = await verifyGoogleIdToken(credential, env.GOOGLE_CLIENT_ID, await googleKeys()); }
+      catch (e) { return json({ error: 'Google sign-in failed: ' + e.message }, 401); }
+      if (!emailAllowed(user.email, env.ALLOWED_EMAILS)) return json({ error: `${user.email} is not allowed to use this scanner` }, 403);
+      return startSession(env, user);
+    }
+
+    // local testing only: sign in as any email without Google (needs DEV_LOGIN=1 in .dev.vars AND a localhost URL)
+    if (path === 'dev-login' && method === 'POST' && env.DEV_LOGIN === '1' && isLocal(url)) {
+      const { email } = await request.json();
+      const e = String(email || '').toLowerCase();
+      return startSession(env, { sub: 'dev-' + e.replace(/[^a-z0-9]/g, '_'), email: e, name: e.split('@')[0], picture: '' });
+    }
+
+    if (path === 'logout' && method === 'POST') return json({ ok: true }, 200, { 'set-cookie': cookieHeader('', 0) });
+
+    // everything below needs a signed-in user
+    const session = await readSession(getCookie(request, COOKIE), env.SESSION_SECRET);
+    if (!session) return json({ error: 'Please sign in' }, 401);
+    if (!emailAllowed(session.email, env.ALLOWED_EMAILS)) return json({ error: 'Not allowed' }, 403);
+    const sub = session.sub;
+
+    if (path === 'me') return json({ user: { email: session.email, name: session.name, picture: session.picture } });
 
     if (path === 'extract' && method === 'POST') {
+      if (!(await underDailyLimit(env, sub))) return json({ error: 'Daily scan limit reached, try again tomorrow' }, 429);
       const { image, images } = await request.json();
       return json(await extract(env, images || image));
     }
 
-    if (path === 'records' && method === 'GET') return json({ records: await listRecords(env) });
+    if (path === 'records' && method === 'GET') return json({ records: await listRecords(env, sub) });
 
     if (path === 'records' && method === 'POST') {
       const body = await request.json();
@@ -204,36 +261,36 @@ export async function onRequest({ request, env, params }) {
       const r = { id: crypto.randomUUID().slice(0, 12), scannedAt: t.iso, scanDate: t.scanDate, scanTime: t.scanTime };
       FIELDS.forEach(k => { r[k] = clip(body.record && body.record[k], 300); });
       if (!r.name && !r.sap) return json({ error: 'Need at least a name or SAP ID' }, 400);
-      const dup = findDuplicate(await listRecords(env), r);
+      const dup = findDuplicate(await listRecords(env, sub), r);
       r.duplicate = dup ? `Yes (${dup.scanDate} ${dup.scanTime})` : '';
-      await putRecord(env, r);
+      await putRecord(env, sub, r);
       return json({ record: r, duplicateOf: dup ? dup.id : null });
     }
 
     const m = path.match(/^records\/([\w-]{4,40})$/);
     if (m && method === 'PUT') {
-      const old = await env.DATA.get('r:' + m[1], 'json');
+      const old = await env.DATA.get(userPrefix(sub) + m[1], 'json');
       if (!old) return json({ error: 'not found' }, 404);
       const body = await request.json();
       FIELDS.forEach(k => { if (body.record && k in body.record) old[k] = clip(body.record[k], 300); });
       old.editedAt = new Date().toISOString();
-      return json({ record: await putRecord(env, old) });
+      return json({ record: await putRecord(env, sub, old) });
     }
     if (m && method === 'DELETE') {
-      await env.DATA.delete('r:' + m[1]);
+      await env.DATA.delete(userPrefix(sub) + m[1]);
       return json({ ok: true });
     }
 
     if (path === 'export' && method === 'GET') {
-      const fmt = new URL(request.url).searchParams.get('format') || 'json';
-      const recs = await listRecords(env);
+      const fmt = url.searchParams.get('format') || 'json';
+      const recs = await listRecords(env, sub);
       const stamp = nowIST().scanDate.split('/').reverse().join('-');
       if (fmt === 'csv') {
         const rows = [CSV_COLS.map(c => c[0])].concat(recs.slice().reverse().map(r => CSV_COLS.map(c => r[c[1]])));
         const body = '﻿' + rows.map(r => r.map(csvCell).join(',')).join('\r\n');
         return new Response(body, { headers: { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': `attachment; filename="mdoscan_${stamp}.csv"`, 'cache-control': 'no-store' } });
       }
-      return json({ app: 'MDoScan', exportedAt: new Date().toISOString(), count: recs.length, records: recs }, 200,
+      return json({ app: 'MDoScan', account: session.email, exportedAt: new Date().toISOString(), count: recs.length, records: recs }, 200,
         { 'content-disposition': `attachment; filename="mdoscan_backup_${stamp}.json"` });
     }
 
@@ -242,10 +299,10 @@ export async function onRequest({ request, env, params }) {
       const list = Array.isArray(body.records) ? body.records : [];
       let n = 0;
       for (const x of list.slice(0, 2000)) {
-        if (!x || !x.id) continue;
-        const r = { id: clip(x.id, 40), scannedAt: clip(x.scannedAt, 40), scanDate: clip(x.scanDate, 12), scanTime: clip(x.scanTime, 10), duplicate: clip(x.duplicate, 60) };
+        if (!x || !x.id || !/^[\w-]{4,40}$/.test(x.id)) continue;
+        const r = { id: x.id, scannedAt: clip(x.scannedAt, 40), scanDate: clip(x.scanDate, 12), scanTime: clip(x.scanTime, 10), duplicate: clip(x.duplicate, 60) };
         FIELDS.forEach(k => { r[k] = clip(x[k], 300); });
-        await putRecord(env, r); n++;
+        await putRecord(env, sub, r); n++;
       }
       return json({ imported: n });
     }

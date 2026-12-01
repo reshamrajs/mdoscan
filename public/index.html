@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MDoScan</title>
-<meta name="description" content="Scan hard-copy assignment and lab-file covers with your phone camera and log them to your own Google Sheet. Plus a submission desk for receiving, marking and returning copies.">
+<meta name="description" content="Sign in with Google and scan hard-copy assignment and lab-file covers with your phone camera; AI reads the details into your own private records. Plus a submission desk for receiving, marking and returning copies.">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📄</text></svg>">
 <style>
 :root{--bg:#f5f7fa;--panel:#fff;--ink:#14171c;--muted:#5d6470;--line:#e1e5ea;--accent:#2457d6;--accent-ink:#fff;--soft:#e8eefc;--ok:#1f8a4c;--ok-soft:#e5f5ec}
@@ -28,8 +28,6 @@ nav a{color:var(--muted);text-decoration:none}
 .btn.ghost{background:none;color:var(--ink);border-color:var(--line)}
 .actions{display:flex;gap:8px;flex-wrap:wrap}
 .saved{background:var(--ok-soft);color:var(--ok);padding:10px 12px;border-radius:10px;font-size:14px;margin-bottom:12px}
-.urlbox{display:flex;gap:8px;margin-top:12px}
-.urlbox input{flex:1;min-width:0;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--ink);font:inherit;font-size:14px}
 .small{font-size:13.5px;color:var(--muted)}
 h3{margin:28px 0 8px}
 ol.steps{padding-left:20px}ol.steps li{margin:6px 0}
@@ -45,7 +43,7 @@ footer a{color:var(--muted)}
   <nav><a href="https://reshamrajs.github.io/open-tools/">← All tools</a><a href="https://github.com/reshamrajs/mdoscan">GitHub</a></nav>
   <section class="hero">
     <h1>📄 MDoScan</h1>
-    <p>Log hard-copy assignments and lab files with your phone camera. It reads the cover page and saves the details with the scan date and time. No setup needed.</p>
+    <p>Log hard-copy assignments and lab files with your phone camera. It reads the cover page and saves the details with the scan date and time. Just sign in with Google.</p>
     <div class="flow"><span>📷 Photo of cover</span>→<span>🔎 AI reads type, name, SAP ID, batch, subject, GitHub</span>→<span>✓ You confirm (beep!)</span>→<span>💾 Online JSON + CSV download</span></div>
     <div class="actions" style="margin-top:16px"><a class="btn" href="scan" style="font-size:17px;padding:13px 22px">📷 Scan now</a></div>
   </section>
@@ -59,15 +57,13 @@ footer a{color:var(--muted)}
         <li>Camera → AI reads the cover → editable form → saved</li>
         <li>Turns sideways photos upright automatically</li>
         <li>Scan date and time, duplicate check, scanner beep</li>
+        <li>Google sign-in: your records are private to your account</li>
         <li>Online JSON storage, one-tap CSV and JSON download</li>
         <li>Works offline: scans wait on the phone and upload later</li>
       </ul>
       <div class="actions"><a class="btn" href="scan">📷 Open the scanner</a></div>
-      <p class="small" style="margin-top:12px">Protected by a passcode. Records are stored as JSON in Cloudflare.</p>
-      <details style="margin-top:10px"><summary class="small" style="cursor:pointer"><b>Prefer Google Sheets?</b> Use the Apps Script version</summary>
-      <div id="mine" style="margin-top:10px"></div>
-      <p class="small">It runs in <b>your own</b> Google account and writes to a Google Sheet. It takes about 10 minutes to <a href="https://github.com/reshamrajs/mdoscan/blob/main/apps-script/SETUP.md">set up</a>. Paste your <code>/exec</code> link here to open it from this page.</p>
-      <div class="urlbox"><input id="url" placeholder="https://script.google.com/macros/s/…/exec" inputmode="url"><button class="btn ghost" id="saveUrl">Save</button></div></details>
+      <p class="small" style="margin-top:12px">Sign in with Google. Each account sees only its own records, stored as JSON in Cloudflare.</p>
+
     </article>
 
     <article class="card">
@@ -85,21 +81,10 @@ footer a{color:var(--muted)}
   </div>
 
   <h3>How the scanner reads a cover</h3>
-  <p class="small">A vision AI model on Cloudflare (Llama 4 Scout, with Mistral Small 3.1 as a backup) reads the photo and returns the fields as JSON. If the photo is landscape, both quarter turns are read and the more believable result wins: a valid SAP ID, a known course code, the SAP ID matching the GitHub link. In the Google Sheets version, Google Drive's OCR reads the text and a small parser picks out the fields: SAP ID (9 digits starting with 5), roll number (R + 10 digits), course code (4 letters + 4 digits), file type (“Laboratory report” → Lab file, “Assignment” → Assignment), subject, batch, the name above the SAP ID, and any github.com link. You always check the result before it is saved.</p>
+  <p class="small">A vision AI model on Cloudflare (Llama 4 Scout, with Mistral Small 3.1 as a backup) reads the photo and returns the fields as JSON. If the photo is landscape, both quarter turns are read and the more believable result wins: a valid SAP ID, a known course code, the SAP ID matching the GitHub link. You always check the result before it is saved.</p>
 
   <footer>Built by <a href="https://github.com/reshamrajs">Resham Raj Shivwanshi</a> · MIT licensed · <a href="https://github.com/reshamrajs/mdoscan">Source on GitHub</a></footer>
 </div>
-<script>
-const K='mdoscan-exec-url';
-function get(){try{return localStorage.getItem(K)||''}catch(e){return''}}
-function show(){const u=get();const m=document.getElementById('mine');
-  m.innerHTML=u?`<div class="saved">✓ Your scanner is saved on this device.</div><div class="actions" style="margin-bottom:10px"><a class="btn" href="${u.replace(/"/g,'')}">📷 Open my scanner</a><button class="btn ghost" id="forget">Forget</button></div>`:'';
-  document.getElementById('url').value=u;
-  const f=document.getElementById('forget');if(f)f.onclick=()=>{try{localStorage.removeItem(K)}catch(e){}show()};}
-document.getElementById('saveUrl').onclick=()=>{const v=document.getElementById('url').value.trim();
-  if(!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec/.test(v)){alert('Paste the Web app URL from Apps Script. It starts with https://script.google.com/macros/s/ and ends with /exec');return}
-  try{localStorage.setItem(K,v)}catch(e){}show();};
-show();
-</script>
+
 </body>
 </html>
