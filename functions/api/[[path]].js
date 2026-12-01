@@ -17,7 +17,9 @@ import { FIELDS, cleanFields, cleanMembers, score } from '../../public/fields.js
  *
  * New users wait for an admin (ADMIN_EMAILS) to approve them, unless their email matches AUTO_APPROVE (e.g. "@upes.ac.in").
  * Config (secrets/vars): GOOGLE_CLIENT_ID, SESSION_SECRET, ADMIN_EMAILS, optional AUTO_APPROVE, ALLOWED_EMAILS,
- *   AI_DAILY_BUDGET (all users together, default 80), AI_USER_DAILY (per user, default 20).
+ *   AI_DAILY_BUDGET (all users together, default 80), AI_USER_DAILY (per user, default 20),
+ *   GEMINI_API_KEY (optional, free key from Google AI Studio: admins read with Gemini first, so they can scan hundreds a day),
+ *   GEMINI_MODEL (default gemini-flash-lite-latest), GEMINI_FOR ("admin" default, or "all" to use it for everyone first).
  * Bindings: AI (Workers AI), STORE (Durable Object "Store" in worker mdoscan-store, SQLite), DATA (old KV, read once for migration).
  */
 
@@ -74,10 +76,12 @@ function parseModelJSON(out) {
   return JSON.parse(m[0].replace(/\/\/[^\n"]*\n/g, '\n'));
 }
 
-/** images: one photo, or several orientations of the same photo; the most believable reading wins. */
-async function extract(env, images) {
+/** images: one photo, or several orientations of the same photo; the most believable reading wins.
+ *  useGemini: read with the Gemini API first (free key), Workers AI only if Gemini fails or is out of free requests. */
+async function extract(env, images, useGemini = false) {
   images = (Array.isArray(images) ? images : [images]).slice(0, 4);
-  const results = await Promise.all(images.map(img => extractOne(env, img).then(r => r, e => ({ error: e }))));
+  const one = img => useGemini ? geminiOne(env, img).catch(e => { console.log('Gemini', String(e.message).slice(0, 160)); return extractOne(env, img); }) : extractOne(env, img);
+  const results = await Promise.all(images.map(img => one(img).then(r => r, e => ({ error: e }))));
   let best = -1;
   results.forEach((r, i) => { if (!r.error) { r.score = score(r.fields); r.index = i; if (best < 0 || r.score > results[best].score) best = i; } });
   if (best < 0) throw results[0].error;
@@ -105,6 +109,29 @@ async function extractOne(env, image) {
     : 'The AI is busy right now. Check the details, or tap ✨ AI again in a minute.');
   err.status = 503;
   throw err;
+}
+
+/** Google Gemini API (generativelanguage.googleapis.com), used with a free AI Studio key. */
+async function geminiOne(env, image) {
+  const m = /^data:(image\/(?:jpeg|png|webp));base64,(.+)$/.exec(image || '');
+  if (!m) throw new Error('bad image');
+  const model = env.GEMINI_MODEL || 'gemini-flash-lite-latest';
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY },
+      body: JSON.stringify({
+        contents: [{ role: 'user', parts: [{ text: PROMPT }, { inline_data: { mime_type: m[1], data: m[2] } }] }],
+        generationConfig: { temperature: 0, maxOutputTokens: 1024, responseMimeType: 'application/json' }
+      })
+    });
+    if (r.status === 503 && attempt === 0) { await new Promise(res => setTimeout(res, 800)); continue; }   // overloaded: one retry
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(`Gemini ${r.status}: ${d.error && d.error.message || ''}`);
+    const text = (d.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join('');
+    return { fields: cleanFields(parseModelJSON({ response: text })), model: 'gemini:' + model };
+  }
+  throw new Error('Gemini busy');
 }
 
 const csvCell = v => { v = String(v == null ? '' : v); return /[",\n\r]/.test(v) || /^[=+\-@]/.test(v) ? '"' + (/^[=+\-@]/.test(v) ? "'" : '') + v.replace(/"/g, '""') + '"' : v; };
@@ -214,7 +241,7 @@ export async function onRequest({ request, env, params }) {
       if (!imgs.length || imgs.some(i => !/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]{1000,}$/.test(i) || i.length > 4_500_000))
         return json({ error: 'Send 1–2 photos as JPEG/PNG data URLs (up to about 1600 px)' }, 400);
       if (admin) {   // admins have no AI limit; their reads are logged but don't use up everyone's daily budget
-        const r = await extract(env, imgs).catch(e => e);
+        const r = await extract(env, imgs, !!env.GEMINI_API_KEY).catch(e => e);
         if (r instanceof Error) return json({ error: r.message, aiLeft: 'unlimited' }, r.status || 500);
         await st.logAiUse(t.day, sub, imgs.length);
         return json({ ...r, aiLeft: 'unlimited' });
@@ -223,7 +250,7 @@ export async function onRequest({ request, env, params }) {
       if (!budget.ok) return json({ error: budget.reason === 'user' ? `You have used today's ${aiUser} AI reads. Fill in the fields by hand, or try again tomorrow.`
         : "Today's free AI reads are used up for everyone. Fill in the fields by hand, or try again tomorrow.", budget: 0 }, 429);
       let r;
-      try { r = await extract(env, imgs); }
+      try { r = await extract(env, imgs, !!env.GEMINI_API_KEY && env.GEMINI_FOR === 'all'); }
       catch (e) {   // a failed read does not count against the budget
         await st.takeAiBudget(t.day, sub, Infinity, Infinity, -imgs.length);
         return json({ error: e.message, aiLeft: Math.max(0, Math.min(aiUser - budget.mine, aiGlobal - budget.all)) + imgs.length }, e.status || 500);
