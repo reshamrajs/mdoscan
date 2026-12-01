@@ -2,6 +2,7 @@
   "name": "mdoscan",
   "version": "1.0.0",
   "private": true,
+  "type": "module",
   "description": "Scan hard-copy assignment and lab-file covers with a phone; AI reads the details; per-user records with Google sign-in",
   "scripts": { "test": "node --test test/*.test.mjs" },
   "license": "MIT"

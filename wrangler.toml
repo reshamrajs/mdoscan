@@ -6,6 +6,13 @@ compatibility_date = "2026-06-01"
 binding = "AI"
 remote = true
 
+# All users, records and AI counters live in one SQLite Durable Object (worker: store/, deployed as mdoscan-store)
+[[durable_objects.bindings]]
+name = "STORE"
+class_name = "Store"
+script_name = "mdoscan-store"
+
+# Old KV store, only read once per user to move records into the SQLite store
 [[kv_namespaces]]
 binding = "DATA"
 id = "1e149243463f46b6bd49861016800399"

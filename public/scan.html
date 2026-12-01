@@ -106,11 +106,12 @@ details{margin:6px 0 10px}summary{color:var(--muted);font-size:14px;font-weight:
         <label class="big" for="cam">📷 Scan cover page</label>
         <input id="cam" type="file" accept="image/*" capture="environment" class="hide">
         <div class="sub"><label for="gal">or choose a photo from gallery</label><input id="gal" type="file" accept="image/*" class="hide"></div>
+        <div class="muted" id="ocrInfo" style="text-align:center;margin-top:10px">Covers are read on this phone, free. AI help for hard photos left today: <b id="aiLeft">–</b></div>
       </div>
 
       <div id="review" class="card hide">
         <img id="preview" alt="Cover photo">
-        <div class="tools"><button class="btn" id="rotL">⟲ Rotate</button><button class="btn" id="rotR">⟳ Rotate</button><button class="btn" id="reread">↻ Read again</button></div>
+        <div class="tools"><button class="btn" id="rotL">⟲ Rotate</button><button class="btn" id="rotR">⟳ Rotate</button><button class="btn" id="reread">↻ Read again</button><button class="btn" id="aiBtn" title="Ask the AI to read this photo">✨ AI</button></div>
         <div id="busy" class="status"><div class="spin"></div><span id="busyMsg">Reading the cover…</span></div>
 
         <form id="form" class="hide" autocomplete="off" style="margin-top:12px">
@@ -146,7 +147,9 @@ details{margin:6px 0 10px}summary{color:var(--muted);font-size:14px;font-weight:
       <div class="card">
         <b style="font-size:15px">Users</b>
         <p class="muted">Everyone who signed in. New users wait here until you approve them. Each user's scans stay private to that user.</p>
+        <div class="muted" id="adminStats" style="margin-bottom:8px"></div>
         <div class="pills" id="uFilter" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px"></div>
+        <button class="btn sm pri hide" id="approveAll" style="margin:4px 0 6px">✓ Approve all waiting</button>
         <div id="users"><div class="muted">Loading…</div></div>
       </div>
     </section>
@@ -168,6 +171,10 @@ details{margin:6px 0 10px}summary{color:var(--muted);font-size:14px;font-weight:
 </div>
 <div class="toast" id="toast"></div>
 
+<script type="module">
+import { parseCover, cleanFields, score, goodEnough } from './fields.js';
+window.MDF = { parseCover, cleanFields, score, goodEnough };
+</script>
 <script>
 const $=id=>document.getElementById(id);
 const FIELDS=['type','courseCode','subject','name','sap','batch','github','title','roll','coverDate','remarks'];
@@ -232,7 +239,9 @@ $('devBtn').onclick=async()=>{try{await api('dev-login',{method:'POST',body:JSON
 /** After sign-in: approved users get the app, others the waiting screen. */
 async function enter(){
   const d=await api('me');
-  if(d.status==='approved')start(d.user,d.isAdmin);else showPending(d.user,d.status);
+  if(d.status==='approved'){setAiLeft(d.ai&&d.ai.left);start(d.user,d.isAdmin);
+    (window.requestIdleCallback||setTimeout)(()=>loadOCR().catch(()=>{}),1500)}   // get the on-phone reader ready in the background
+  else showPending(d.user,d.status);
 }
 function showPending(user,status){
   USER=user||USER;
@@ -278,7 +287,7 @@ function drawStats(){const t=todayStr();$('sTotal').textContent=records.length;$
   $('queueNote').classList.toggle('hide',!queue.length);$('queueNote').textContent=`⏳ ${queue.length} scan(s) saved on this phone, waiting for internet. They upload automatically.`}
 async function flushQueue(){
   if(!queue.length)return;const left=[];
-  for(const q of queue){try{const d=await api('records',{method:'POST',body:JSON.stringify({record:q})});records.unshift(d.record)}catch(e){left.push(q)}}
+  for(const q of queue){try{const d=await api('records',{method:'POST',body:JSON.stringify({record:q,source:'phone'})});records.unshift(d.record)}catch(e){left.push(q)}}
   queue=left;ls.set(ukey(LS.queue),queue);ls.set(ukey(LS.cache),records);drawStats();drawList();
 }
 window.addEventListener('online',flushQueue);
@@ -297,12 +306,12 @@ function loadFile(file){
   im.onload=()=>{img=im;rot=0;$('capture').classList.add('hide');$('review').classList.remove('hide');read(true)};
   im.onerror=()=>toast('Could not open that image');im.src=url;
 }
-function render(r){
-  const max=1600,s=Math.min(1,max/Math.max(img.naturalWidth,img.naturalHeight));
+function render(r,max=1280,q=0.82){
+  const s=Math.min(1,max/Math.max(img.naturalWidth,img.naturalHeight));
   const w=Math.round(img.naturalWidth*s),h=Math.round(img.naturalHeight*s);
   const c=document.createElement('canvas');const sw=r%180!==0;c.width=sw?h:w;c.height=sw?w:h;
   const x=c.getContext('2d');x.translate(c.width/2,c.height/2);x.rotate(r*Math.PI/180);x.drawImage(img,-w/2,-h/2,w,h);
-  return c.toDataURL('image/jpeg',0.82);
+  return c.toDataURL('image/jpeg',q);
 }
 $('cam').onchange=e=>{loadFile(e.target.files[0]);e.target.value=''};
 $('gal').onchange=e=>{loadFile(e.target.files[0]);e.target.value=''};
@@ -311,17 +320,98 @@ $('rotR').onclick=()=>{rot=(rot+90)%360;$('preview').src=render(rot)};
 $('reread').onclick=()=>read(false);
 
 /* ---------- read the cover ---------- */
+/* ---------- reading: on the phone first (free), AI only for hard photos ---------- */
+let ocrWorker=null, ocrLoading=null, aiLeft=null, lastSource='phone';
+function setAiLeft(n){if(n!=null){aiLeft=n;$('aiLeft').textContent=n}}
+function loadOCR(){
+  if(ocrWorker)return Promise.resolve(ocrWorker);
+  if(ocrLoading)return ocrLoading;
+  ocrLoading=new Promise((res,rej)=>{
+    const sc=document.createElement('script');sc.src='https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
+    sc.onload=async()=>{try{
+      ocrWorker=await Tesseract.createWorker('eng',1,{logger:m=>{if(m.status&&/load|init/.test(m.status)&&!$('busy').classList.contains('hide'))
+        $('busyMsg').textContent='Getting the reader ready (first time only)… '+Math.round((m.progress||0)*100)+'%'}});
+      res(ocrWorker)}catch(e){ocrLoading=null;rej(e)}};
+    sc.onerror=()=>{ocrLoading=null;rej(new Error('could not load the on-phone reader'))};document.head.appendChild(sc);
+  });
+  return ocrLoading;
+}
+/** Image prepared for OCR: upright, at least ~2200 px, greyscale with stretched contrast. */
+function ocrCanvas(r){
+  const long=Math.max(img.naturalWidth,img.naturalHeight),s=Math.min(2.5,Math.max(1,2200/long),2800/long);
+  const w=Math.round(img.naturalWidth*s),h=Math.round(img.naturalHeight*s);
+  const c=document.createElement('canvas');const sw=r%180!==0;c.width=sw?h:w;c.height=sw?w:h;
+  const x=c.getContext('2d',{willReadFrequently:true});x.imageSmoothingQuality='high';
+  x.translate(c.width/2,c.height/2);x.rotate(r*Math.PI/180);x.drawImage(img,-w/2,-h/2,w,h);x.setTransform(1,0,0,1,0,0);
+  const d=x.getImageData(0,0,c.width,c.height),p=d.data;let lo=255,hi=0;const g=new Uint8ClampedArray(p.length/4);
+  for(let i=0,j=0;i<p.length;i+=4,j++){const v=(p[i]*299+p[i+1]*587+p[i+2]*114)/1000;g[j]=v;if(j%7===0){if(v<lo)lo=v;if(v>hi)hi=v}}
+  const span=Math.max(40,hi-lo);
+  for(let i=0,j=0;i<p.length;i+=4,j++){const v=Math.max(0,Math.min(255,(g[j]-lo)*255/span));p[i]=p[i+1]=p[i+2]=v}
+  x.putImageData(d,0,0);return c;
+}
+/** How sure Tesseract was about the words that make up a field (0–100). */
+function fieldConf(words,value,digits){
+  if(!value)return 0;
+  const parts=digits?[value]:value.toLowerCase().split(/\s+/).filter(t=>t.length>1);let min=100,found=0;
+  for(const p of parts){let best=0;
+    for(const w of words){const t=digits?w.text.replace(/\D/g,''):w.text.toLowerCase().replace(/[^a-z]/g,'');
+      if(t&&(digits?t.includes(p):t===p.replace(/[^a-z]/g,'')))best=Math.max(best,w.confidence)}
+    if(best){found++;min=Math.min(min,best)}else min=0}
+  return found?min:0;
+}
+async function phoneRead(r){
+  const w=await loadOCR();
+  const {data}=await w.recognize(ocrCanvas(r));
+  const f=MDF.parseCover(data.text||'');const words=data.words||[];
+  const conf={sap:fieldConf(words,f.sap,true),name:fieldConf(words,f.name,false)};
+  const sure=conf.sap>=90&&conf.name>=85;
+  return {fields:f,conf,sure,score:MDF.score(f)+(data.confidence||0)/50+(sure?3:0),text:data.text};
+}
+async function aiRead(imgs,rots){
+  try{const r=await api('extract',{method:'POST',body:JSON.stringify({images:imgs})});setAiLeft(r.aiLeft);return r}
+  catch(e){
+    if(!/busy/.test(e.message)||!rots)throw e;
+    // the AI sometimes fails on one copy of a photo: send a smaller copy once more
+    const r=await api('extract',{method:'POST',body:JSON.stringify({images:rots.map(x=>render(x,1024,0.78))})});setAiLeft(r.aiLeft);return r;
+  }
+}
+function busyMsg(m){$('form').classList.add('hide');$('busy').classList.remove('hide');$('busyMsg').textContent=m}
 async function read(auto){
   // a landscape photo of a portrait page is usually sideways: try both quarter turns, keep the better reading
   const landscape=auto&&rot===0&&img.naturalWidth>img.naturalHeight*1.1;
   const rots=landscape?[90,270]:[rot];
-  const imgs=rots.map(render);$('preview').src=imgs[0];
-  $('form').classList.add('hide');$('busy').classList.remove('hide');$('busyMsg').textContent='Reading the cover…';current=null;
-  try{const r=await api('extract',{method:'POST',body:JSON.stringify({images:imgs})});
-    rot=rots[r.index||0];$('preview').src=imgs[r.index||0];fill(r.fields||{});
-  }catch(e){$('busy').classList.add('hide');beep('warn');fill({});
-    $('notes').innerHTML=`<div class="note bad">Could not read the photo (${esc(e.message)}). Type the details, or rotate and read again.</div>`}
+  const imgs=rots.map(x=>render(x));$('preview').src=imgs[0];current=null;
+  busyMsg('Reading the cover on this phone…');
+  let best=null,bi=0;
+  try{
+    for(let i=0;i<rots.length;i++){const r=await phoneRead(rots[i]);if(!best||r.score>best.score){best=r;bi=i}if(r.sure&&MDF.goodEnough(r.fields))break}
+  }catch(e){best=null}
+  if(best){rot=rots[bi];$('preview').src=imgs[bi]}
+  if(best&&best.sure&&MDF.goodEnough(best.fields)){lastSource='phone';fill(best.fields);return}
+  // hard photo: ask the AI if today's free budget allows
+  if(aiLeft!==0){
+    busyMsg('Hard photo, asking the AI…');
+    try{
+      const send=best&&best.score>=4?[imgs[bi]]:imgs;   // orientation already clear? send one turn only
+      const r=await aiRead(send,send.length>1?rots:[rots[bi]]);
+      const merged={...(best?best.fields:{})};Object.entries(r.fields||{}).forEach(([k,v])=>{if(v)merged[k]=v});
+      if(send.length>1){rot=rots[r.index||0];$('preview').src=send[r.index||0]}
+      lastSource='ai';fill(MDF.cleanFields(merged));return;
+    }catch(e){if(e.message==='signed out'||e.message==='not approved')return;
+      if(/AI reads|used up/.test(e.message))setAiLeft(0);
+      fill(best?best.fields:{});markDoubt(best);
+      $('notes').insertAdjacentHTML('afterbegin',`<div class="note warn">${esc(e.message)} Please check the highlighted details.</div>`);return}
+  }
+  lastSource='phone';fill(best?best.fields:{});markDoubt(best);
+  $('notes').insertAdjacentHTML('afterbegin','<div class="note warn">Some details could not be read with certainty (highlighted). No AI help is left today, so please check and complete them. Tip: hold the phone straight above the cover in good light.</div>');
 }
+function markDoubt(b){if(!b)return;[['sap',b.conf.sap<90],['name',b.conf.name<85]].forEach(([k,bad])=>{if(bad&&$(k).value)$(k).classList.add('miss')})}
+$('aiBtn').onclick=async()=>{
+  if(!img)return;const d=render(rot);busyMsg('Asking the AI…');
+  try{const r=await aiRead([d],[rot]);lastSource='ai';fill(r.fields||{})}
+  catch(e){if(e.message==='signed out'||e.message==='not approved')return;$('busy').classList.add('hide');$('form').classList.remove('hide');
+    if(/AI reads|used up/.test(e.message))setAiLeft(0);toast(e.message)}
+};
 function fill(f){
   $('busy').classList.add('hide');
   FIELDS.forEach(k=>$(k).value=f[k]||'');
@@ -350,7 +440,7 @@ $('form').onsubmit=async e=>{
   if($('lock').checked){sticky={};STICKY.forEach(k=>sticky[k]=f[k]);ls.set(LS.lock,sticky)}
   $('saveBtn').disabled=true;$('saveBtn').textContent='Saving…';
   try{
-    const d=await api('records',{method:'POST',body:JSON.stringify({record:f})});
+    const d=await api('records',{method:'POST',body:JSON.stringify({record:f,source:current?lastSource:'manual'})});
     records.unshift(d.record);ls.set(ukey(LS.cache),records);
     beep(d.record.duplicate?'warn':'saved');toast(d.record.duplicate?'Saved (duplicate)':'Saved ✓');
     recent.unshift(d.record);
@@ -406,11 +496,14 @@ let users=[], uFilter='pending';
 function ago(iso){if(!iso)return'';const m=Math.round((Date.now()-new Date(iso).getTime())/60000);
   return m<1?'just now':m<60?m+' min ago':m<1440?Math.round(m/60)+' h ago':new Date(iso).toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'})}
 async function loadUsers(){
-  try{const d=await api('admin/users');users=d.users;drawUsers()}catch(e){$('users').innerHTML=`<div class="note bad">${esc(e.message)}</div>`}
+  try{const [d,st]=await Promise.all([api('admin/users'),api('admin/stats')]);users=d.users;drawUsers();
+    $('adminStats').textContent=`Today: ${st.scansToday} scans saved · ${st.aiToday} of ${st.aiBudget} free AI reads used · ${st.records} records in total`}
+  catch(e){$('users').innerHTML=`<div class="note bad">${esc(e.message)}</div>`}
 }
 function drawUsers(){
   const n={pending:0,approved:0,blocked:0};users.forEach(u=>n[u.status]=(n[u.status]||0)+1);
   $('pendBadge').textContent=n.pending;$('pendBadge').classList.toggle('hide',!n.pending);
+  $('approveAll').classList.toggle('hide',!(n.pending>1&&uFilter==='pending'));$('approveAll').textContent=`✓ Approve all ${n.pending} waiting`;
   $('uFilter').innerHTML=[['pending','Waiting'],['approved','Approved'],['blocked','Blocked'],['all','All']]
     .map(([k,l])=>`<button class="${uFilter===k?'on':''}" data-f="${k}">${l} (${k==='all'?users.length:n[k]||0})</button>`).join('');
   $('uFilter').querySelectorAll('button').forEach(b=>b.onclick=()=>{uFilter=b.dataset.f;drawUsers()});
@@ -419,7 +512,7 @@ function drawUsers(){
   $('users').innerHTML=list.map(u=>{const me=USER&&u.email===USER.email;return `<div class="it" style="align-items:flex-start">
     <div style="display:flex;gap:10px;min-width:0">${u.picture?`<img src="${esc(u.picture)}" referrerpolicy="no-referrer" alt="" style="width:34px;height:34px;border-radius:50%;flex:none">`:'<div style="width:34px;height:34px;border-radius:50%;background:var(--soft);flex:none"></div>'}
     <div style="min-width:0"><b>${esc(u.name||u.email)}</b>${me?' <span class="chip">you · admin</span>':''}<br><span class="m" style="word-break:break-all">${esc(u.email)}</span>
-    <br><span class="m">Requested ${esc(ago(u.requestedAt))} · last seen ${esc(ago(u.lastSeen))}</span>
+    <br><span class="m">Requested ${esc(ago(u.requestedAt))} · last seen ${esc(ago(u.lastSeen))}${u.records!=null?` · ${u.records} scan${u.records==1?'':'s'}`:''}</span>
     ${me?'':`<div class="uact">${u.status!=='approved'?`<button class="btn sm pri" data-a="approve" data-s="${esc(u.sub)}">✓ Approve</button>`:''}${u.status!=='blocked'?`<button class="btn sm" data-a="block" data-s="${esc(u.sub)}">${u.status==='pending'?'✕ Reject':'⛔ Block'}</button>`:''}<button class="btn ghost sm" data-a="remove" data-s="${esc(u.sub)}">Remove</button></div>`}
     </div></div><div>${chip[u.status]||''}</div></div>`}).join('')||`<div class="muted" style="padding:8px 0">${uFilter==='pending'?'No one is waiting for approval.':'No users here.'}</div>`;
   $('users').querySelectorAll('button[data-a]').forEach(b=>b.onclick=()=>userAction(b.dataset.s,b.dataset.a,b));
@@ -433,6 +526,10 @@ async function userAction(sub,action,btn){
     beep(action==='approve'?'saved':'ok');toast(action==='approve'?`Approved ${u.email}`:action==='block'?`Blocked ${u.email}`:`Removed ${u.email}`);await loadUsers()}
   catch(e){toast(e.message);btn.disabled=false}
 }
+
+$('approveAll').onclick=async()=>{const n=users.filter(u=>u.status==='pending').length;
+  if(!confirm(`Approve all ${n} waiting users?`))return;
+  try{const r=await api('admin/approve-all',{method:'POST'});beep('saved');toast(`Approved ${r.approved} users`);await loadUsers()}catch(e){toast(e.message)}};
 
 /* ---------- boot: already signed in? ---------- */
 enter().catch(()=>showGate(''));
