@@ -45,8 +45,9 @@ footer a{color:var(--muted)}
   <nav><a href="https://reshamrajs.github.io/open-tools/">← All tools</a><a href="https://github.com/reshamrajs/mdoscan">GitHub</a></nav>
   <section class="hero">
     <h1>📄 MDoScan</h1>
-    <p>Log hard-copy assignments and lab files with your phone camera. It reads the cover page, and every submission lands in your own Google Sheet with the date and time.</p>
-    <div class="flow"><span>📷 Photo of cover</span>→<span>🔎 Reads type, name, SAP ID, batch, subject, GitHub</span>→<span>✓ You confirm</span>→<span>📊 Google Sheet + JSON backup + CSV</span></div>
+    <p>Log hard-copy assignments and lab files with your phone camera. It reads the cover page and saves the details with the scan date and time. No setup needed.</p>
+    <div class="flow"><span>📷 Photo of cover</span>→<span>🔎 AI reads type, name, SAP ID, batch, subject, GitHub</span>→<span>✓ You confirm (beep!)</span>→<span>💾 Online JSON + CSV download</span></div>
+    <div class="actions" style="margin-top:16px"><a class="btn" href="scan" style="font-size:17px;padding:13px 22px">📷 Scan now</a></div>
   </section>
 
   <div class="grid">
@@ -55,18 +56,18 @@ footer a{color:var(--muted)}
       <h2>Phone Scanner</h2>
       <p class="who">For teachers collecting printed reports</p>
       <ul>
-        <li>Camera → OCR → editable form → Google Sheet</li>
-        <li>Scan date and time, photo link, duplicate and late flags</li>
-        <li>Optional roster: names come from your class list</li>
-        <li>Always-current JSON backup in Drive, one-tap CSV</li>
+        <li>Camera → AI reads the cover → editable form → saved</li>
+        <li>Turns sideways photos upright automatically</li>
+        <li>Scan date and time, duplicate check, scanner beep</li>
+        <li>Online JSON storage, one-tap CSV and JSON download</li>
+        <li>Works offline: scans wait on the phone and upload later</li>
       </ul>
-      <div id="mine"></div>
-      <div class="actions">
-        <a class="btn" href="https://github.com/reshamrajs/mdoscan/blob/main/apps-script/SETUP.md">⚙ Set up (10 min)</a>
-        <a class="btn ghost" href="https://github.com/reshamrajs/mdoscan/tree/main/apps-script">Script files</a>
-      </div>
-      <p class="small" style="margin-top:12px">It runs in <b>your own</b> Google account as an Apps Script web app, so the data never passes through this site. After you deploy it, paste your <code>/exec</code> link below and this page will remember it on this device.</p>
-      <div class="urlbox"><input id="url" placeholder="https://script.google.com/macros/s/…/exec" inputmode="url"><button class="btn ghost" id="saveUrl">Save</button></div>
+      <div class="actions"><a class="btn" href="scan">📷 Open the scanner</a></div>
+      <p class="small" style="margin-top:12px">Protected by a passcode. Records are stored as JSON in Cloudflare.</p>
+      <details style="margin-top:10px"><summary class="small" style="cursor:pointer"><b>Prefer Google Sheets?</b> Use the Apps Script version</summary>
+      <div id="mine" style="margin-top:10px"></div>
+      <p class="small">It runs in <b>your own</b> Google account and writes to a Google Sheet. It takes about 10 minutes to <a href="https://github.com/reshamrajs/mdoscan/blob/main/apps-script/SETUP.md">set up</a>. Paste your <code>/exec</code> link here to open it from this page.</p>
+      <div class="urlbox"><input id="url" placeholder="https://script.google.com/macros/s/…/exec" inputmode="url"><button class="btn ghost" id="saveUrl">Save</button></div></details>
     </article>
 
     <article class="card">
@@ -84,7 +85,7 @@ footer a{color:var(--muted)}
   </div>
 
   <h3>How the scanner reads a cover</h3>
-  <p class="small">Google Drive's built-in OCR turns the photo into text. A small parser then picks out the fields: SAP ID (9 digits starting with 5), roll number (R + 10 digits), course code (4 letters + 4 digits), file type (“Laboratory report” → Lab file, “Assignment” → Assignment), subject, batch, the name above the SAP ID, and any github.com link. You always check the result before it is saved.</p>
+  <p class="small">A vision AI model on Cloudflare (Llama 4 Scout, with Mistral Small 3.1 as a backup) reads the photo and returns the fields as JSON. If the photo is landscape, both quarter turns are read and the more believable result wins: a valid SAP ID, a known course code, the SAP ID matching the GitHub link. In the Google Sheets version, Google Drive's OCR reads the text and a small parser picks out the fields: SAP ID (9 digits starting with 5), roll number (R + 10 digits), course code (4 letters + 4 digits), file type (“Laboratory report” → Lab file, “Assignment” → Assignment), subject, batch, the name above the SAP ID, and any github.com link. You always check the result before it is saved.</p>
 
   <footer>Built by <a href="https://github.com/reshamrajs">Resham Raj Shivwanshi</a> · MIT licensed · <a href="https://github.com/reshamrajs/mdoscan">Source on GitHub</a></footer>
 </div>
