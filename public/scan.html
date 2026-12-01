@@ -322,7 +322,7 @@ $('reread').onclick=()=>read(false);
 /* ---------- read the cover ---------- */
 /* ---------- reading: on the phone first (free), AI only for hard photos ---------- */
 let ocrWorker=null, ocrLoading=null, aiLeft=null, lastSource='phone';
-function setAiLeft(n){if(n!=null){aiLeft=n;$('aiLeft').textContent=n}}
+function setAiLeft(n){if(n!=null){aiLeft=n;$('aiLeft').textContent=n==='unlimited'?'no limit (admin)':n}}
 function loadOCR(){
   if(ocrWorker)return Promise.resolve(ocrWorker);
   if(ocrLoading)return ocrLoading;

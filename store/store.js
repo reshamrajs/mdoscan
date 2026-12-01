@@ -132,6 +132,10 @@ export class Store extends DurableObject {
     this.sql.exec('DELETE FROM usage WHERE day < ?', new Date(Date.now() - 7 * 86400_000).toISOString().slice(0, 10));
     return { ok: true, mine: mine + n, all: all + n };
   }
+  /** Logs AI reads for one user only (admins), without touching the shared daily budget. */
+  logAiUse(day, sub, n = 1) {
+    this.sql.exec('INSERT INTO usage (day,who,n) VALUES (?,?,?) ON CONFLICT(day,who) DO UPDATE SET n=n+?', day, sub, n, n);
+  }
   stats(day) {
     return {
       users: this.sql.exec('SELECT status, COUNT(*) AS n FROM users GROUP BY status').toArray(),

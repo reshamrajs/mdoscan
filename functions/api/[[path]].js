@@ -173,7 +173,7 @@ export async function onRequest({ request, env, params }) {
     if (path === 'me') {
       const [mine, all] = await Promise.all([st.usage(t.day, sub), st.usage(t.day, '*')]);
       return json({ user: { email: session.email, name: session.name, picture: session.picture }, status: profile.status, isAdmin: admin,
-        ai: { left: Math.max(0, Math.min(aiUser - mine, aiGlobal - all)) } });
+        ai: admin ? { left: 'unlimited', used: mine } : { left: Math.max(0, Math.min(aiUser - mine, aiGlobal - all)) } });
     }
 
     if (path.startsWith('admin/')) {
@@ -206,6 +206,12 @@ export async function onRequest({ request, env, params }) {
       const imgs = (Array.isArray(images) ? images : [image]).filter(Boolean).slice(0, 2);   // each photo turn is one AI read
       if (!imgs.length || imgs.some(i => !/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]{1000,}$/.test(i) || i.length > 4_500_000))
         return json({ error: 'Send 1–2 photos as JPEG/PNG data URLs (up to about 1600 px)' }, 400);
+      if (admin) {   // admins have no AI limit; their reads are logged but don't use up everyone's daily budget
+        const r = await extract(env, imgs).catch(e => e);
+        if (r instanceof Error) return json({ error: r.message, aiLeft: 'unlimited' }, r.status || 500);
+        await st.logAiUse(t.day, sub, imgs.length);
+        return json({ ...r, aiLeft: 'unlimited' });
+      }
       const budget = await st.takeAiBudget(t.day, sub, aiUser, aiGlobal, imgs.length);
       if (!budget.ok) return json({ error: budget.reason === 'user' ? `You have used today's ${aiUser} AI reads. Fill in the fields by hand, or try again tomorrow.`
         : "Today's free AI reads are used up for everyone. Fill in the fields by hand, or try again tomorrow.", budget: 0 }, 429);

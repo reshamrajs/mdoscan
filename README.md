@@ -31,7 +31,7 @@ Everything runs on GitHub plus Cloudflare's free plan:
 
 The phone reads each cover with Tesseract.js and checks how sure it is of every SAP ID and name word. Only when it is sure (word confidence ≥ 90 for the SAP ID, ≥ 85 for the name) is the reading used directly. Anything doubtful goes to the AI, and if today's AI budget is used up, the doubtful fields are highlighted for the teacher to check. A wrong SAP ID is never accepted silently. On the five test photos (720–1280 px, three of them sideways) the phone was sure of none, so all went to the AI, which read them correctly. Sharp, upright, well-lit photos are read on the phone more often.
 
-`AI_DAILY_BUDGET` (default 80) caps AI reads for everyone per day and `AI_USER_DAILY` (default 20) per user, so the free AI allowance is never exceeded. A failed AI read doesn't count. When the AI is busy, the server retries, then tries the second model, then the phone retries once with a smaller copy.
+`AI_DAILY_BUDGET` (default 80) caps AI reads for everyone per day and `AI_USER_DAILY` (default 20) per user, so the free AI allowance is never exceeded. A failed AI read doesn't count. Admins (`ADMIN_EMAILS`) have no AI limit, and their reads don't use up the shared budget. When the AI is busy, the server retries, then tries the second model, then the phone retries once with a smaller copy.
 
 - **Reads:** file type (Assignment / Lab file / Project report), student name, SAP ID, batch, subject, course code, GitHub repo, title, roll number, date on the cover
 - **Sideways photos:** a landscape photo is read at both quarter turns, and the more believable reading wins (a valid SAP ID, a known course code, the SAP ID matching the GitHub link)
