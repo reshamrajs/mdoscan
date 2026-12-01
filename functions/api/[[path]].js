@@ -134,6 +134,28 @@ async function geminiOne(env, image) {
   throw new Error('Gemini busy');
 }
 
+/** The admin's own Mac (mac/reader.py: Apple OCR + local Qwen 7B), reached through a Cloudflare tunnel.
+ *  It registers its address every few minutes; a Mac silent for 10 minutes is treated as off. Returns null if unavailable. */
+async function sameSecret(a, b) {
+  const h = async v => new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(v)));
+  return crypto.subtle.timingSafeEqual(await h(a), await h(b));
+}
+async function macRead(env, st, images) {
+  if (!env.MAC_KEY) return null;
+  const m = await st.getMeta('mac');
+  if (!m || !m.v || Date.now() - Date.parse(m.at) > 10 * 60_000) return null;
+  try {
+    const r = await fetch(JSON.parse(m.v).url + '/read', {
+      method: 'POST', signal: AbortSignal.timeout(60_000),
+      headers: { 'content-type': 'application/json', authorization: 'Bearer ' + env.MAC_KEY },
+      body: JSON.stringify({ images, prompt: PROMPT })
+    });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || !d.fields) throw new Error(`Mac ${r.status}: ${d.error || ''}`);
+    return { fields: cleanFields(d.fields), model: String(d.model || 'mac') };
+  } catch (e) { console.log('Mac reader', String(e.message).slice(0, 160)); return null; }
+}
+
 const csvCell = v => { v = String(v == null ? '' : v); return /[",\n\r]/.test(v) || /^[=+\-@]/.test(v) ? '"' + (/^[=+\-@]/.test(v) ? "'" : '') + v.replace(/"/g, '""') + '"' : v; };
 
 /* ---------- sessions ---------- */
@@ -194,6 +216,15 @@ export async function onRequest({ request, env, params }) {
     }
     if (path === 'logout' && method === 'POST') return json({ ok: true }, 200, { 'set-cookie': cookieHeader('', 0) });
 
+    if (path === 'mac/register' && method === 'POST') {   // the admin's Mac reader announces its tunnel address
+      const key = (request.headers.get('authorization') || '').replace(/^Bearer /, '');
+      if (!env.MAC_KEY || key.length !== env.MAC_KEY.length || !(await sameSecret(key, env.MAC_KEY))) return json({ error: 'bad key' }, 401);
+      const { url: u, model } = await request.json();
+      if (u && !/^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/.test(u) && !(env.MAC_HOST && u === 'https://' + env.MAC_HOST)) return json({ error: 'bad url' }, 400);
+      await store(env).setMeta('mac', u ? JSON.stringify({ url: u, model: String(model || '').slice(0, 80) }) : '');
+      return json({ ok: true });
+    }
+
     // ---- signed-in users only ----
     const session = await readSession(getCookie(request, COOKIE), env.SESSION_SECRET);
     if (!session) return json({ error: 'Please sign in' }, 401);
@@ -240,6 +271,14 @@ export async function onRequest({ request, env, params }) {
       const imgs = (Array.isArray(images) ? images : [image]).filter(Boolean).slice(0, 2);   // each photo turn is one AI read
       if (!imgs.length || imgs.some(i => !/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]{1000,}$/.test(i) || i.length > 4_500_000))
         return json({ error: 'Send 1–2 photos as JPEG/PNG data URLs (up to about 1600 px)' }, 400);
+      if (admin || env.MAC_FOR === 'all') {   // the admin's own Mac first: free, private, no daily limit
+        const r = await macRead(env, st, imgs);
+        if (r) {
+          if (admin) await st.logAiUse(t.day, sub, imgs.length);
+          const left = admin ? 'unlimited' : Math.max(0, Math.min(aiUser - await st.usage(t.day, sub), aiGlobal - await st.usage(t.day, '*')));
+          return json({ ...r, aiLeft: left });
+        }
+      }
       if (admin) {   // admins have no AI limit; their reads are logged but don't use up everyone's daily budget
         const r = await extract(env, imgs, !!env.GEMINI_API_KEY).catch(e => e);
         if (r instanceof Error) return json({ error: r.message, aiLeft: 'unlimited' }, r.status || 500);

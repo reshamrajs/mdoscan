@@ -42,6 +42,7 @@ export class Store extends DurableObject {
       CREATE INDEX IF NOT EXISTS rec_sub_sap ON records(sub, sap);
       CREATE INDEX IF NOT EXISTS rec_sub_title ON records(sub, course_code, title);
       CREATE TABLE IF NOT EXISTS usage (day TEXT NOT NULL, who TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (day, who));
+      CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT, at TEXT);
     `);
     // columns added for group project reports (older stores lack them)
     const have = new Set(this.sql.exec('PRAGMA table_info(records)').toArray().map(c => c.name));
@@ -148,6 +149,9 @@ export class Store extends DurableObject {
   logAiUse(day, sub, n = 1) {
     this.sql.exec('INSERT INTO usage (day,who,n) VALUES (?,?,?) ON CONFLICT(day,who) DO UPDATE SET n=n+?', day, sub, n, n);
   }
+  /** Small settings, e.g. the Mac reader's current tunnel address. */
+  setMeta(k, v) { this.sql.exec('INSERT INTO meta (k,v,at) VALUES (?,?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v, at=excluded.at', k, String(v), new Date().toISOString()); }
+  getMeta(k) { const r = this.sql.exec('SELECT v, at FROM meta WHERE k=?', k).toArray()[0]; return r ? { v: r.v, at: r.at } : null; }
   stats(day) {
     return {
       users: this.sql.exec('SELECT status, COUNT(*) AS n FROM users GROUP BY status').toArray(),

@@ -35,6 +35,21 @@ The phone reads each cover with Tesseract.js and checks how sure it is of every 
 
 **Hundreds of scans a day for the admin, still free:** Workers AI's free allowance (10,000 neurons a day) covers only about 100 photo reads for the whole account. Add a free Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey) as the `GEMINI_API_KEY` secret and admin scans that the phone can't read go to Gemini first (model `GEMINI_MODEL`, default `gemini-flash-lite-latest`), within Google's free daily request limit for your project; Workers AI is the fallback. Set `GEMINI_FOR=all` to let every user read with Gemini first. Note: on Google's free tier, Google may use the submitted content to improve its products, so photos of covers (student names and SAP IDs) are shared with Google. When the AI is busy, the server retries, then tries the second model, then the phone retries once with a smaller copy.
 
+### Your own Mac as the reader (offline AI, no daily limit)
+[`mac/`](mac) turns an Apple-silicon Mac into a private reader: **Apple Vision OCR** (built into macOS) reads the photo, then a local **Qwen2.5-7B-Instruct** (4-bit, MLX) turns the text into the fields. A Cloudflare quick tunnel lets the site reach the Mac from any phone; the Mac tells the site its address every 4 minutes, with a shared secret.
+
+```
+phone → /api/extract → admin? → your Mac (OCR + Qwen 7B, ~12 s) → form
+                              ↘ Mac off, asleep or silent for 10 min → Gemini / Workers AI
+```
+
+1. `pip install mlx-lm` in a Python 3.11+ environment and download a model, e.g. `mlx-community/Qwen2.5-7B-Instruct-4bit` (about 4.3 GB); `brew install cloudflared`.
+2. Make a key: `echo "MAC_KEY=$(openssl rand -hex 24)" > mac/.env`, and give the site the same value: `npx wrangler pages secret put MAC_KEY --project-name <name>`, then deploy.
+3. `PY=/path/to/python MODEL=/path/to/model mac/start.sh` (keeps the Mac awake while it runs; Ctrl+C stops it).
+
+Admin scans then go to the Mac first; set `MAC_FOR=all` to send everyone's scans there. Student names and SAP IDs never leave your Mac.
+On made-up covers (tilted, blurred, 900 px, upright, sideways and upside down) it read every field of a three-student group cover correctly. The 3B model was faster (5 s) but dropped a group member, so 7B is the default. `ADAPTER=` loads a LoRA fine-tuned on your own corrected scans.
+
 - **Reads:** file type (Assignment / Lab file / Project report), student name, SAP ID, all group members with their SAP IDs, project and group number, batch, subject, course code, GitHub repo, title, roll number, date on the cover
 - **Sideways photos:** a landscape photo is read at both quarter turns, and the more believable reading wins (a valid SAP ID, a known course code, the SAP ID matching the GitHub link)
 - **Records:** scan date and time in India time (IST), a duplicate flag (same SAP ID, course and title), search and filter by subject or type, and delete
