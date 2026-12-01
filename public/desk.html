@@ -1,0 +1,383 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Submission Desk</title>
+<meta name="description" content="Track hard copy assignment and document submissions: receive, evaluate, return, with receipts and CSV export.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#f6f7f9;--panel:#fff;--ink:#16181d;--muted:#5d6470;--line:#e3e6ea;
+  --accent:#2457d6;--accent-ink:#fff;--accent-soft:#e8eefc;
+  --ok:#1f8a4c;--ok-soft:#e5f5ec;--warn:#b35c00;--warn-soft:#fdf0e1;
+  --bad:#c2362f;--bad-soft:#fbe7e6;--info:#6a3fc6;--info-soft:#efe8fb;
+  --shadow:0 1px 2px rgba(0,0,0,.05),0 2px 8px rgba(0,0,0,.04);
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#111317;--panel:#1a1d23;--ink:#e9ebef;--muted:#9aa1ad;--line:#2b2f37;
+  --accent:#6d93ff;--accent-ink:#0d1020;--accent-soft:#1f2942;
+  --ok:#4cc483;--ok-soft:#173226;--warn:#f0a050;--warn-soft:#382718;
+  --bad:#f0716a;--bad-soft:#3a1c1b;--info:#b195f3;--info-soft:#2a2240;--shadow:none}}
+:root[data-theme="dark"]{
+  --bg:#111317;--panel:#1a1d23;--ink:#e9ebef;--muted:#9aa1ad;--line:#2b2f37;
+  --accent:#6d93ff;--accent-ink:#0d1020;--accent-soft:#1f2942;
+  --ok:#4cc483;--ok-soft:#173226;--warn:#f0a050;--warn-soft:#382718;
+  --bad:#f0716a;--bad-soft:#3a1c1b;--info:#b195f3;--info-soft:#2a2240;--shadow:none}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 Inter,system-ui,sans-serif}
+header{background:var(--panel);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
+.bar{max-width:1180px;margin:0 auto;padding:12px 16px;display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+.brand{font-weight:700;font-size:16px;display:flex;align-items:center;gap:8px}
+.brand svg{color:var(--accent)}
+nav{display:flex;gap:4px;flex-wrap:wrap}
+nav button{background:none;border:0;padding:7px 12px;border-radius:8px;color:var(--muted);font:inherit;font-weight:500;cursor:pointer}
+nav button.on{background:var(--accent-soft);color:var(--accent)}
+.spacer{flex:1}
+main{max-width:1180px;margin:0 auto;padding:20px 16px 60px}
+h2{font-size:18px;margin:0 0 14px}
+h3{font-size:15px;margin:0 0 10px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;box-shadow:var(--shadow);margin-bottom:16px}
+.grid{display:grid;gap:12px}
+.g4{grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}
+.g2{grid-template-columns:repeat(auto-fit,minmax(320px,1fr))}
+.stat .n{font-size:26px;font-weight:700}
+.stat .l{color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.04em}
+label{display:block;font-size:12px;color:var(--muted);margin-bottom:4px;font-weight:500}
+input,select,textarea{width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink);font:inherit}
+input:focus,select:focus,textarea:focus{outline:2px solid var(--accent-soft);border-color:var(--accent)}
+textarea{min-height:120px;font-family:ui-monospace,Menlo,monospace;font-size:12.5px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end}
+.row>*{flex:1;min-width:140px}
+.row>.fit{flex:0 0 auto;min-width:0}
+.btn{display:inline-flex;align-items:center;gap:6px;padding:8px 14px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--ink);font:inherit;font-weight:500;cursor:pointer;white-space:nowrap}
+.btn:hover{border-color:var(--accent)}
+.btn.pri{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+.btn.sm{padding:4px 9px;font-size:12.5px}
+.btn.danger{color:var(--bad)}
+.tbl-wrap{overflow-x:auto}
+table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:middle}
+th{font-size:12px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.03em;white-space:nowrap}
+td.acts{white-space:nowrap;text-align:right}
+.chip{display:inline-block;padding:2px 9px;border-radius:99px;font-size:12px;font-weight:600}
+.c-pending{background:var(--line);color:var(--muted)}
+.c-received{background:var(--accent-soft);color:var(--accent)}
+.c-evaluated{background:var(--info-soft);color:var(--info)}
+.c-returned{background:var(--ok-soft);color:var(--ok)}
+.c-late{background:var(--warn-soft);color:var(--warn)}
+.c-overdue{background:var(--bad-soft);color:var(--bad)}
+.prog{height:8px;background:var(--line);border-radius:99px;overflow:hidden;display:flex}
+.prog i{display:block;height:100%}
+.muted{color:var(--muted)}
+.small{font-size:12.5px}
+.scan{font-size:18px;padding:12px 14px}
+.flash{padding:10px 14px;border-radius:8px;margin-top:10px;font-weight:500;display:none}
+.flash.ok{display:block;background:var(--ok-soft);color:var(--ok)}
+.flash.err{display:block;background:var(--bad-soft);color:var(--bad)}
+.flash.warn{display:block;background:var(--warn-soft);color:var(--warn)}
+.pills{display:flex;gap:6px;flex-wrap:wrap}
+.pills button{border:1px solid var(--line);background:var(--panel);color:var(--muted);padding:4px 11px;border-radius:99px;font:inherit;font-size:12.5px;cursor:pointer}
+.pills button.on{background:var(--ink);color:var(--panel);border-color:var(--ink)}
+.empty{text-align:center;padding:30px;color:var(--muted)}
+dialog{border:1px solid var(--line);border-radius:12px;background:var(--panel);color:var(--ink);padding:20px;max-width:440px;width:calc(100% - 32px)}
+dialog::backdrop{background:rgba(0,0,0,.4)}
+.slip{border:2px dashed var(--line);border-radius:10px;padding:16px}
+.slip .rn{font-family:ui-monospace,Menlo,monospace;font-size:18px;font-weight:700}
+.slip dl{display:grid;grid-template-columns:110px 1fr;gap:4px 10px;margin:10px 0 0}
+.slip dt{color:var(--muted)}.slip dd{margin:0}
+#printArea{display:none}
+@media print{
+  body *{visibility:hidden}
+  #printArea,#printArea *{visibility:visible}
+  #printArea{display:block;position:absolute;inset:0;padding:20px;color:#000;background:#fff;font-size:12px}
+  #printArea table td,#printArea table th{border-bottom:1px solid #999;padding:4px 6px;color:#000}
+  #printArea .slip{border-color:#000;margin-bottom:14px;page-break-inside:avoid}
+}
+@media (max-width:640px){.stat .n{font-size:22px} nav button{padding:6px 9px}}
+</style>
+</head>
+<body>
+<header><div class="bar">
+  <div class="brand"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="m9 15 2 2 4-4"/></svg>Hard Copy Desk</div>
+  <nav id="nav">
+    <button data-v="dash" class="on">Dashboard</button>
+    <button data-v="desk">Submission Desk</button>
+    <button data-v="asg">Assignments</button>
+    <button data-v="crs">Courses &amp; Students</button>
+    <button data-v="data">Data</button>
+  </nav>
+  <div class="spacer"></div>
+  <a class="btn sm" href="./" style="text-decoration:none">← MDoScan</a>
+  <button class="btn sm" id="themeBtn" title="Toggle theme">◐ Theme</button>
+</div></header>
+<main id="app"></main>
+<div id="printArea"></div>
+
+<dialog id="dlg"><div id="dlgBody"></div></dialog>
+
+<script>
+/* ---------- state ---------- */
+const KEY='hardcopy-desk-v1';
+const blank=()=>({courses:[],assignments:[],subs:{},seq:0});
+let S;
+try{S=JSON.parse(localStorage.getItem(KEY))||blank()}catch(e){S=blank()}
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
+const uid=()=>Math.random().toString(36).slice(2,10);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const $=s=>document.querySelector(s);
+const fmt=t=>t?new Date(t).toLocaleString(undefined,{day:'2-digit',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'}):'—';
+const course=id=>S.courses.find(c=>c.id===id);
+const asg=id=>S.assignments.find(a=>a.id===id);
+const subsOf=aid=>(S.subs[aid]||(S.subs[aid]={}));
+let view='dash', deskA=null, deskFilter='all', deskQ='';
+
+/* ---------- theme ---------- */
+try{const t=localStorage.getItem(KEY+'-theme');if(t)document.documentElement.dataset.theme=t}catch(e){}
+$('#themeBtn').onclick=()=>{
+  const dark=document.documentElement.dataset.theme?document.documentElement.dataset.theme==='dark':matchMedia('(prefers-color-scheme: dark)').matches;
+  const t=dark?'light':'dark';document.documentElement.dataset.theme=t;
+  try{localStorage.setItem(KEY+'-theme',t)}catch(e){}
+};
+
+/* ---------- helpers ---------- */
+function stats(a){
+  const c=course(a.courseId);const roster=c?c.students:[];const subs=subsOf(a.id);
+  let r=0,e=0,ret=0,late=0;
+  roster.forEach(s=>{const x=subs[s.sap];if(!x)return;r++;if(x.status==='evaluated')e++;if(x.status==='returned')ret++;if(x.late)late++;});
+  return{total:roster.length,received:r,pending:roster.length-r,evaluated:e,returned:ret,late};
+}
+const isOverdue=a=>a.due&&Date.now()>new Date(a.due).getTime();
+function statusChip(x,a){
+  if(!x) return isOverdue(a)?'<span class="chip c-overdue">Missing</span>':'<span class="chip c-pending">Pending</span>';
+  const m={received:'Received',evaluated:'Evaluated',returned:'Returned'};
+  return `<span class="chip c-${x.status}">${m[x.status]}</span>`+(x.late?' <span class="chip c-late">Late</span>':'');
+}
+function progBar(st){
+  const t=st.total||1;
+  const rcv=st.received-st.evaluated-st.returned;
+  return `<div class="prog" title="${st.received}/${st.total} received"><i style="width:${st.returned/t*100}%;background:var(--ok)"></i><i style="width:${st.evaluated/t*100}%;background:var(--info)"></i><i style="width:${rcv/t*100}%;background:var(--accent)"></i></div>`;
+}
+function download(name,text,type='text/csv'){
+  const b=new Blob([text],{type});const u=URL.createObjectURL(b);
+  const l=document.createElement('a');l.href=u;l.download=name;document.body.appendChild(l);l.click();l.remove();
+  setTimeout(()=>URL.revokeObjectURL(u),1000);
+}
+const csvCell=v=>{v=String(v??'');return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v};
+function parseCSV(text){
+  const rows=[];let row=[],cur='',q=false;
+  for(let i=0;i<text.length;i++){const ch=text[i];
+    if(q){if(ch==='"'){if(text[i+1]==='"'){cur+='"';i++}else q=false}else cur+=ch}
+    else if(ch==='"')q=true;else if(ch===','||ch==='\t'){row.push(cur);cur=''}
+    else if(ch==='\n'){row.push(cur);rows.push(row);row=[];cur=''}else if(ch!=='\r')cur+=ch}
+  row.push(cur);rows.push(row);
+  return rows.map(r=>r.map(c=>c.trim())).filter(r=>r.some(c=>c));
+}
+function nextReceipt(){S.seq++;const d=new Date();
+  return `HC-${String(d.getFullYear()).slice(2)}${String(d.getMonth()+1).padStart(2,'0')}${String(d.getDate()).padStart(2,'0')}-${String(S.seq).padStart(4,'0')}`}
+function openDlg(html){$('#dlgBody').innerHTML=html;$('#dlg').showModal()}
+function closeDlg(){$('#dlg').close()}
+function printHTML(html){$('#printArea').innerHTML=html;window.print()}
+
+/* ---------- actions ---------- */
+function receive(aid,sap,opts={}){
+  const a=asg(aid);const subs=subsOf(aid);
+  if(subs[sap]) return {dup:true,rec:subs[sap]};
+  const now=Date.now();
+  const rec={status:'received',receivedAt:now,receipt:nextReceipt(),pages:opts.pages||'',notes:opts.notes||'',late:!!(a.due&&now>new Date(a.due).getTime()),marks:'',returnedAt:null};
+  subs[sap]=rec;save();return{rec};
+}
+function slipHTML(aid,sap){
+  const a=asg(aid),c=course(a.courseId),s=c.students.find(x=>x.sap===sap),r=subsOf(aid)[sap];
+  return `<div class="slip"><div class="muted small">Hard copy submission receipt</div><div class="rn">${esc(r.receipt)}</div>
+  <dl><dt>Student</dt><dd>${esc(s.name)}</dd><dt>SAP / Roll</dt><dd>${esc(s.sap)}${s.roll?' / '+esc(s.roll):''}</dd>
+  <dt>Course</dt><dd>${esc(c.code)} ${esc(c.section||'')}</dd><dt>Item</dt><dd>${esc(a.title)}</dd>
+  <dt>Received</dt><dd>${fmt(r.receivedAt)}${r.late?' (LATE)':''}</dd>${r.pages?`<dt>Pages</dt><dd>${esc(r.pages)}</dd>`:''}
+  </dl><div style="margin-top:22px;border-top:1px solid #999;width:160px;font-size:11px;padding-top:3px">Received by</div></div>`;
+}
+window.showSlip=(aid,sap)=>openDlg(slipHTML(aid,sap)+`<div class="row" style="margin-top:14px;justify-content:flex-end"><button class="btn fit" onclick="closeDlg()">Close</button><button class="btn pri fit" onclick="printHTML(slipHTML('${aid}','${esc(sap)}'))">Print slip</button></div>`);
+window.act=(kind,sap)=>{
+  const a=asg(deskA),subs=subsOf(deskA),x=subs[sap];
+  if(kind==='receive'){const r=receive(deskA,sap).rec;render();flash(r.late?'warn':'ok',`✓ Received — receipt ${r.receipt}${r.late?' — LATE':''}`);return}
+  else if(kind==='eval'){
+    openDlg(`<h3>Evaluate</h3><div class="row"><div><label>Marks${a.maxMarks?' (out of '+a.maxMarks+')':''}</label><input id="mk" type="number" step="0.5" value="${esc(x.marks)}"></div></div>
+    <div style="margin-top:10px"><label>Remarks</label><input id="rm" value="${esc(x.notes)}"></div>
+    <div class="row" style="margin-top:14px;justify-content:flex-end"><button class="btn fit" onclick="closeDlg()">Cancel</button><button class="btn pri fit" id="mkSave">Save</button></div>`);
+    $('#mk').focus();
+    $('#mkSave').onclick=()=>{const v=$('#mk').value;if(a.maxMarks&&+v>+a.maxMarks){alert('Marks exceed maximum');return}
+      x.marks=v;x.notes=$('#rm').value;if(x.status==='received')x.status='evaluated';save();closeDlg();render()};
+    return;
+  }
+  else if(kind==='return'){x.status='returned';x.returnedAt=Date.now()}
+  else if(kind==='undo'){if(!confirm('Clear this submission record?'))return;delete subs[sap]}
+  save();render();
+};
+function flash(type,msg){const f=$('#flash');if(!f)return;f.className='flash '+type;f.textContent=msg}
+
+/* ---------- views ---------- */
+const V={};
+V.dash=()=>{
+  const all=S.assignments.map(a=>({a,st:stats(a)}));
+  const tot=all.reduce((m,{st})=>(m.r+=st.received,m.p+=st.pending,m.l+=st.late,m.e+=st.evaluated+st.returned,m),{r:0,p:0,l:0,e:0});
+  if(!S.courses.length) return `<div class="card empty"><h2>Welcome</h2><p>Start by adding a course and its student list, then create an assignment and open the Submission Desk.</p>
+    <div class="row" style="justify-content:center"><button class="btn pri fit" onclick="go('crs')">Add a course</button><button class="btn fit" onclick="loadDemo()">Load demo data</button></div></div>`;
+  return `<div class="grid g4" style="margin-bottom:16px">
+    <div class="card stat"><div class="l">Copies received</div><div class="n">${tot.r}</div></div>
+    <div class="card stat"><div class="l">Still pending</div><div class="n">${tot.p}</div></div>
+    <div class="card stat"><div class="l">Evaluated / returned</div><div class="n">${tot.e}</div></div>
+    <div class="card stat"><div class="l">Late submissions</div><div class="n">${tot.l}</div></div></div>
+  <div class="card"><h3>Assignments</h3>${all.length?`<div class="tbl-wrap"><table><tr><th>Item</th><th>Course</th><th>Due</th><th style="width:28%">Progress</th><th>Recv</th><th>Pend</th><th>Late</th><th></th></tr>
+  ${all.sort((x,y)=>(x.a.due||'').localeCompare(y.a.due||'')).map(({a,st})=>{const c=course(a.courseId);return `<tr><td><b>${esc(a.title)}</b><div class="muted small">${esc(a.type)}</div></td>
+   <td>${c?esc(c.code)+' '+esc(c.section||''):'—'}</td><td>${fmt(a.due)}${isOverdue(a)?' <span class="chip c-overdue">Closed</span>':''}</td><td>${progBar(st)}</td>
+   <td>${st.received}/${st.total}</td><td>${st.pending}</td><td>${st.late}</td><td class="acts"><button class="btn sm" onclick="openDesk('${a.id}')">Open desk</button></td></tr>`}).join('')}</table></div>
+   <p class="small muted" style="margin:10px 0 0"><span class="chip c-received">Received</span> <span class="chip c-evaluated">Evaluated</span> <span class="chip c-returned">Returned</span></p>`
+   :`<div class="empty">No assignments yet. <a href="#" onclick="go('asg');return false">Create one</a>.</div>`}</div>`;
+};
+V.desk=()=>{
+  if(!S.assignments.length) return `<div class="card empty">Create an assignment first. <a href="#" onclick="go('asg');return false">Go to Assignments</a></div>`;
+  if(!deskA||!asg(deskA)) deskA=S.assignments[S.assignments.length-1].id;
+  const a=asg(deskA),c=course(a.courseId),subs=subsOf(a.id),st=stats(a);
+  const q=deskQ.toLowerCase();
+  let rows=(c?c.students:[]).filter(s=>{const x=subs[s.sap];
+    if(deskFilter==='pending'&&x)return false;if(deskFilter==='received'&&!x)return false;
+    if(deskFilter==='late'&&!(x&&x.late))return false;if(deskFilter==='toreturn'&&!(x&&x.status!=='returned'))return false;
+    return !q||s.sap.toLowerCase().includes(q)||s.name.toLowerCase().includes(q)||(s.roll||'').toLowerCase().includes(q)});
+  return `<div class="card"><div class="row">
+    <div style="flex:2"><label>Assignment / document</label><select onchange="deskA=this.value;render()">${S.assignments.map(x=>{const cc=course(x.courseId);return `<option value="${x.id}" ${x.id===deskA?'selected':''}>${esc(x.title)} — ${cc?esc(cc.code)+' '+esc(cc.section||''):''}</option>`}).join('')}</select></div>
+    <div class="fit"><button class="btn" onclick="exportAsg('${a.id}')">Export CSV</button></div>
+    <div class="fit"><button class="btn" onclick="printList('${a.id}')">Print list</button></div></div>
+    <p class="small muted" style="margin:10px 0 6px">Due ${fmt(a.due)} · ${st.received}/${st.total} received · ${st.pending} pending · ${st.late} late${a.maxMarks?' · Max marks '+esc(a.maxMarks):''}</p>${progBar(st)}</div>
+  <div class="card"><label>Receive a copy — type or scan SAP ID / roll number and press Enter</label>
+    <input id="scan" class="scan" placeholder="e.g. 500112345" autocomplete="off">
+    <div id="flash" class="flash"></div></div>
+  <div class="card"><div class="row" style="margin-bottom:10px"><div class="pills fit">${[['all','All'],['pending','Pending'],['received','Received'],['late','Late'],['toreturn','Not yet returned']].map(([k,l])=>`<button class="${deskFilter===k?'on':''}" onclick="deskFilter='${k}';render()">${l}</button>`).join('')}</div>
+    <div><input id="dq" placeholder="Filter by name / SAP / roll" value="${esc(deskQ)}"></div></div>
+  <div class="tbl-wrap"><table><tr><th>SAP ID</th><th>Name</th><th>Roll</th><th>Status</th><th>Received</th><th>Receipt</th><th>Marks</th><th></th></tr>
+  ${rows.map(s=>{const x=subs[s.sap];return `<tr><td>${esc(s.sap)}</td><td>${esc(s.name)}</td><td>${esc(s.roll||'')}</td><td>${statusChip(x,a)}</td>
+    <td class="small">${x?fmt(x.receivedAt):'—'}</td><td class="small" style="white-space:nowrap">${x?`<a href="#" onclick="showSlip('${a.id}','${esc(s.sap)}');return false">${esc(x.receipt)}</a>`:'—'}</td>
+    <td>${x&&x.marks!==''?esc(x.marks)+(a.maxMarks?'/'+esc(a.maxMarks):''):'—'}</td>
+    <td class="acts">${!x?`<button class="btn sm pri" onclick="act('receive','${esc(s.sap)}')">Receive</button>`:
+      `<button class="btn sm" onclick="act('eval','${esc(s.sap)}')">Marks</button> ${x.status!=='returned'?`<button class="btn sm" onclick="act('return','${esc(s.sap)}')">Return</button>`:''} <button class="btn sm danger" title="Clear record" onclick="act('undo','${esc(s.sap)}')">✕</button>`}</td></tr>`}).join('')||`<tr><td colspan="8" class="empty">No students match.</td></tr>`}
+  </table></div></div>`;
+};
+V.asg=()=>`<div class="card"><h3>New assignment / document</h3>
+  ${S.courses.length?`<div class="row"><div style="flex:2"><label>Title</label><input id="aT" placeholder="Lab Record Exp 1–5"></div>
+    <div><label>Course</label><select id="aC">${S.courses.map(c=>`<option value="${c.id}">${esc(c.code)} ${esc(c.section||'')}</option>`).join('')}</select></div>
+    <div><label>Type</label><select id="aY">${['Assignment','Lab record','Project report','Document','Answer sheet','Form'].map(t=>`<option>${t}</option>`).join('')}</select></div></div>
+  <div class="row" style="margin-top:10px"><div><label>Due date &amp; time</label><input id="aD" type="datetime-local"></div>
+    <div><label>Max marks (optional)</label><input id="aM" type="number" min="0"></div>
+    <div class="fit"><button class="btn pri" onclick="addAsg()">Create</button></div></div>`
+  :`<p class="muted">Add a course first. <a href="#" onclick="go('crs');return false">Courses &amp; Students</a></p>`}</div>
+  <div class="card"><h3>All assignments</h3>${S.assignments.length?`<div class="tbl-wrap"><table><tr><th>Title</th><th>Type</th><th>Course</th><th>Due</th><th>Received</th><th></th></tr>
+  ${S.assignments.map(a=>{const c=course(a.courseId),st=stats(a);return `<tr><td>${esc(a.title)}</td><td>${esc(a.type)}</td><td>${c?esc(c.code)+' '+esc(c.section||''):'—'}</td><td>${fmt(a.due)}</td><td>${st.received}/${st.total}</td>
+   <td class="acts"><button class="btn sm" onclick="openDesk('${a.id}')">Desk</button> <button class="btn sm" onclick="editDue('${a.id}')">Edit due</button> <button class="btn sm danger" onclick="delAsg('${a.id}')">Delete</button></td></tr>`}).join('')}</table></div>`:'<div class="empty">None yet.</div>'}</div>`;
+V.crs=()=>`<div class="grid g2"><div class="card"><h3>New course / section</h3>
+  <div class="row"><div><label>Course code</label><input id="cC" placeholder="CSEG2060"></div><div><label>Section / batch</label><input id="cS" placeholder="B3"></div></div>
+  <div style="margin-top:10px"><label>Course name</label><input id="cN" placeholder="Operating Systems"></div>
+  <div style="margin-top:10px"><label>Student list — one per line: SAP ID, Name, Roll (paste from Excel works)</label>
+  <textarea id="cL" placeholder="500112345, Aarav Sharma, R2142230001&#10;500112346, Diya Verma, R2142230002"></textarea></div>
+  <div class="row" style="margin-top:10px"><div class="fit"><label class="btn sm" style="margin:0">Load CSV file<input type="file" accept=".csv,.txt,.tsv" hidden onchange="readFileTo(this,'cL')"></label></div><div></div><div class="fit"><button class="btn pri" onclick="addCourse()">Save course</button></div></div></div>
+  <div class="card"><h3>Courses</h3>${S.courses.length?S.courses.map(c=>`<div style="padding:10px 0;border-bottom:1px solid var(--line)">
+    <div class="row"><div><b>${esc(c.code)} ${esc(c.section||'')}</b> <span class="muted">${esc(c.name||'')}</span><div class="small muted">${c.students.length} students</div></div>
+    <div class="fit"><button class="btn sm" onclick="addStudents('${c.id}')">Add students</button> <button class="btn sm" onclick="viewRoster('${c.id}')">Roster</button> <button class="btn sm danger" onclick="delCourse('${c.id}')">Delete</button></div></div></div>`).join(''):'<div class="empty">No courses yet.</div>'}</div></div>`;
+V.data=()=>`<div class="grid g2"><div class="card"><h3>Backup &amp; restore</h3><p class="small muted">Data lives in this browser only. Download a backup regularly, and restore it on another computer to move your records.</p>
+  <div class="row"><div class="fit"><button class="btn pri" onclick="backup()">Download backup (.json)</button></div>
+  <div class="fit"><label class="btn" style="margin:0">Restore backup<input type="file" accept=".json" hidden onchange="restore(this)"></label></div></div></div>
+  <div class="card"><h3>Export</h3><p class="small muted">One CSV with every student × assignment record.</p><button class="btn" onclick="exportAll()">Export all submissions (.csv)</button></div>
+  <div class="card"><h3>Reset</h3><p class="small muted">Removes all courses, assignments and submission records from this browser.</p><button class="btn danger" onclick="wipe()">Erase everything</button></div></div>`;
+
+/* ---------- controllers ---------- */
+window.go=v=>{view=v;render()};
+window.openDesk=id=>{deskA=id;deskFilter='all';deskQ='';go('desk')};
+function parseRoster(text){
+  return parseCSV(text).filter(r=>!/sap|name|roll/i.test(r[0])||/\d/.test(r[0]))
+    .map(r=>({sap:r[0],name:r[1]||'',roll:r[2]||''})).filter(s=>s.sap);
+}
+window.readFileTo=(inp,id)=>{const f=inp.files[0];if(!f)return;f.text().then(t=>{$('#'+id).value=t})};
+window.addCourse=()=>{
+  const code=$('#cC').value.trim();if(!code){alert('Course code is required');return}
+  const students=parseRoster($('#cL').value);const seen=new Set();
+  const uniq=students.filter(s=>!seen.has(s.sap)&&seen.add(s.sap));
+  S.courses.push({id:uid(),code,section:$('#cS').value.trim(),name:$('#cN').value.trim(),students:uniq});save();render();
+};
+window.addStudents=id=>{
+  openDlg(`<h3>Add students</h3><label>SAP ID, Name, Roll — one per line</label><textarea id="as"></textarea>
+  <div class="row" style="margin-top:12px;justify-content:flex-end"><button class="btn fit" onclick="closeDlg()">Cancel</button><button class="btn pri fit" id="asOk">Add</button></div>`);
+  $('#asOk').onclick=()=>{const c=course(id);const have=new Set(c.students.map(s=>s.sap));let n=0;
+    parseRoster($('#as').value).forEach(s=>{if(!have.has(s.sap)){c.students.push(s);have.add(s.sap);n++}});save();closeDlg();render();alert(n+' student(s) added')};
+};
+window.viewRoster=id=>{const c=course(id);
+  openDlg(`<h3>${esc(c.code)} ${esc(c.section||'')} roster</h3><div class="tbl-wrap" style="max-height:50vh;overflow:auto"><table><tr><th>SAP</th><th>Name</th><th>Roll</th><th></th></tr>${c.students.map(s=>`<tr><td>${esc(s.sap)}</td><td>${esc(s.name)}</td><td>${esc(s.roll)}</td><td><button class="btn sm danger" onclick="rmStudent('${id}','${esc(s.sap)}')">✕</button></td></tr>`).join('')}</table></div>
+  <div class="row" style="margin-top:12px;justify-content:flex-end"><button class="btn fit" onclick="closeDlg()">Close</button></div>`)};
+window.rmStudent=(cid,sap)=>{if(!confirm('Remove '+sap+' from roster?'))return;const c=course(cid);c.students=c.students.filter(s=>s.sap!==sap);save();viewRoster(cid);render()};
+window.delCourse=id=>{const n=S.assignments.filter(a=>a.courseId===id).length;
+  if(!confirm(`Delete this course${n?` and its ${n} assignment(s) with all records`:''}?`))return;
+  S.assignments.filter(a=>a.courseId===id).forEach(a=>delete S.subs[a.id]);
+  S.assignments=S.assignments.filter(a=>a.courseId!==id);S.courses=S.courses.filter(c=>c.id!==id);save();render()};
+window.addAsg=()=>{const t=$('#aT').value.trim();if(!t){alert('Title is required');return}
+  const a={id:uid(),title:t,courseId:$('#aC').value,type:$('#aY').value,due:$('#aD').value,maxMarks:$('#aM').value,created:Date.now()};
+  S.assignments.push(a);save();openDesk(a.id)};
+window.editDue=id=>{const a=asg(id);
+  openDlg(`<h3>Edit ${esc(a.title)}</h3><label>Due date &amp; time</label><input id="ed" type="datetime-local" value="${esc(a.due)}">
+  <div style="margin-top:10px"><label>Max marks</label><input id="em" type="number" value="${esc(a.maxMarks)}"></div>
+  <p class="small muted">Late flags are recalculated for existing records.</p>
+  <div class="row" style="margin-top:12px;justify-content:flex-end"><button class="btn fit" onclick="closeDlg()">Cancel</button><button class="btn pri fit" id="edOk">Save</button></div>`);
+  $('#edOk').onclick=()=>{a.due=$('#ed').value;a.maxMarks=$('#em').value;const d=a.due?new Date(a.due).getTime():Infinity;
+    Object.values(subsOf(id)).forEach(r=>r.late=r.receivedAt>d);save();closeDlg();render()}};
+window.delAsg=id=>{if(!confirm('Delete this assignment and all its submission records?'))return;
+  S.assignments=S.assignments.filter(a=>a.id!==id);delete S.subs[id];save();render()};
+function rowsFor(a){const c=course(a.courseId),subs=subsOf(a.id);
+  return (c?c.students:[]).map(s=>{const x=subs[s.sap];
+    return [c.code,c.section,a.title,a.type,a.due?fmt(a.due):'',s.sap,s.name,s.roll,x?x.status:(isOverdue(a)?'missing':'pending'),x?fmt(x.receivedAt):'',x&&x.late?'yes':'',x?x.receipt:'',x?x.pages:'',x?x.marks:'',a.maxMarks||'',x&&x.returnedAt?fmt(x.returnedAt):'',x?x.notes:'']})}
+const HDR=['Course','Section','Item','Type','Due','SAP ID','Name','Roll','Status','Received at','Late','Receipt','Pages','Marks','Max','Returned at','Remarks'];
+const toCSV=rows=>[HDR,...rows].map(r=>r.map(csvCell).join(',')).join('\n');
+window.exportAsg=id=>{const a=asg(id);download(a.title.replace(/\W+/g,'_')+'_submissions.csv',toCSV(rowsFor(a)))};
+window.exportAll=()=>download('all_submissions.csv',toCSV(S.assignments.flatMap(rowsFor)));
+window.printList=id=>{const a=asg(id),c=course(a.courseId),subs=subsOf(id),st=stats(a);
+  printHTML(`<h2>${esc(a.title)} — ${esc(c.code)} ${esc(c.section||'')}</h2><p>Due ${fmt(a.due)} · Received ${st.received}/${st.total} · Late ${st.late} · Printed ${fmt(Date.now())}</p>
+  <table><tr><th>#</th><th>SAP ID</th><th>Name</th><th>Roll</th><th>Status</th><th>Received</th><th>Marks</th><th>Sign</th></tr>
+  ${c.students.map((s,i)=>{const x=subs[s.sap];return `<tr><td>${i+1}</td><td>${esc(s.sap)}</td><td>${esc(s.name)}</td><td>${esc(s.roll)}</td><td>${x?x.status+(x.late?' (late)':''):'NOT SUBMITTED'}</td><td>${x?fmt(x.receivedAt):''}</td><td>${x?esc(x.marks):''}</td><td style="width:90px"></td></tr>`}).join('')}</table>`)};
+window.backup=()=>download('hardcopy-desk-backup-'+new Date().toISOString().slice(0,10)+'.json',JSON.stringify(S,null,1),'application/json');
+window.restore=inp=>{const f=inp.files[0];if(!f)return;f.text().then(t=>{try{const d=JSON.parse(t);
+  if(!Array.isArray(d.courses)||!Array.isArray(d.assignments))throw 0;if(!confirm('Replace all current data with this backup?'))return;
+  S=Object.assign(blank(),d);save();render();alert('Backup restored')}catch(e){alert('Not a valid backup file')}})};
+window.wipe=()=>{if(!confirm('Erase ALL data in this browser? Download a backup first if you need it.'))return;S=blank();save();render()};
+window.loadDemo=()=>{
+  const names=['Aarav Sharma','Diya Verma','Kabir Singh','Ananya Rao','Vihaan Gupta','Isha Nair','Arjun Mehta','Saanvi Joshi','Reyansh Patel','Myra Kapoor','Ayaan Khan','Kiara Das'];
+  const c={id:uid(),code:'CSEG2060',section:'B3',name:'Operating Systems',students:names.map((n,i)=>({sap:String(500112300+i),name:n,roll:'R21422300'+String(i+1).padStart(2,'0')}))};
+  S.courses.push(c);
+  const past=new Date(Date.now()-864e5),fut=new Date(Date.now()+3*864e5);
+  const loc=d=>new Date(d.getTime()-d.getTimezoneOffset()*6e4).toISOString().slice(0,16);
+  const a1={id:uid(),title:'Assignment 1 — Process Scheduling',courseId:c.id,type:'Assignment',due:loc(past),maxMarks:'10',created:Date.now()};
+  const a2={id:uid(),title:'Lab Record (Exp 1–6)',courseId:c.id,type:'Lab record',due:loc(fut),maxMarks:'20',created:Date.now()};
+  S.assignments.push(a1,a2);
+  c.students.slice(0,9).forEach((s,i)=>{receive(a1.id,s.sap);const r=subsOf(a1.id)[s.sap];r.receivedAt=past.getTime()-(9-i)*36e5+(i>6?2*36e5*i:0);r.late=r.receivedAt>past.getTime();
+    if(i<5){r.status='evaluated';r.marks=String(6+i%4)}if(i<2){r.status='returned';r.returnedAt=Date.now()-36e5}});
+  c.students.slice(0,4).forEach(s=>receive(a2.id,s.sap));save();render();
+};
+
+/* ---------- render ---------- */
+function render(){
+  document.querySelectorAll('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===view));
+  $('#app').innerHTML=V[view]();
+  if(view==='desk'){
+    const sc=$('#scan');sc&&sc.focus();
+    sc&&sc.addEventListener('keydown',e=>{if(e.key!=='Enter')return;const v=sc.value.trim();if(!v)return;
+      const a=asg(deskA),c=course(a.courseId);const lv=v.toLowerCase();
+      let s=c.students.find(x=>x.sap.toLowerCase()===lv||(x.roll||'').toLowerCase()===lv);
+      if(!s){const m=c.students.filter(x=>x.name.toLowerCase().includes(lv));if(m.length===1)s=m[0];
+        else{flash('err',m.length?`${m.length} names match "${v}" — type the SAP ID`:`No student "${v}" in ${c.code} ${c.section||''}`);sc.select();return}}
+      const res=receive(deskA,s.sap);
+      if(res.dup){flash('warn',`${s.name} already submitted on ${fmt(res.rec.receivedAt)} (${res.rec.receipt})`);sc.select();return}
+      render();flash(res.rec.late?'warn':'ok',`✓ ${s.name} — ${res.rec.receipt}${res.rec.late?' — LATE submission':''}`);
+    });
+    const dq=$('#dq');dq&&dq.addEventListener('input',()=>{deskQ=dq.value;const p=dq.selectionStart;render();const n=$('#dq');n.focus();n.setSelectionRange(p,p);$('#scan').blur();n.focus()});
+  }
+}
+document.querySelectorAll('#nav button').forEach(b=>b.onclick=()=>go(b.dataset.v));
+$('#dlg').addEventListener('click',e=>{if(e.target.id==='dlg')closeDlg()});
+render();
+</script>
+</body>
+</html>

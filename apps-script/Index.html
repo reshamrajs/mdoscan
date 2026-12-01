@@ -1,0 +1,202 @@
+<!doctype html>
+<html>
+<head>
+<base target="_top">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<style>
+:root{--bg:#f4f6f9;--panel:#fff;--ink:#15181d;--muted:#5f6672;--line:#dfe3e8;--accent:#2457d6;--accent-ink:#fff;--soft:#e8eefc;
+  --ok:#1f8a4c;--ok-soft:#e5f5ec;--warn:#a85400;--warn-soft:#fdf0e1;--bad:#c2362f;--bad-soft:#fbe7e6}
+@media (prefers-color-scheme:dark){:root{--bg:#101215;--panel:#1a1d22;--ink:#e9ebef;--muted:#9aa1ad;--line:#2c3038;--accent:#6d93ff;--accent-ink:#0c1020;--soft:#1f2942;
+  --ok:#4cc483;--ok-soft:#173226;--warn:#f0a050;--warn-soft:#382718;--bad:#f0716a;--bad-soft:#3a1c1b}}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+.wrap{max-width:560px;margin:0 auto;padding:14px 16px 40px}
+header{display:flex;align-items:center;gap:10px;margin-bottom:12px}
+header h1{font-size:19px;margin:0;flex:1}
+header a{font-size:14px;color:var(--accent);text-decoration:none;font-weight:600}
+.stats{display:flex;gap:8px;margin-bottom:12px}
+.stat{flex:1;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:8px 12px}
+.stat b{font-size:22px;display:block}.stat span{font-size:12px;color:var(--muted)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
+.big{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;padding:18px;border:0;border-radius:14px;background:var(--accent);color:var(--accent-ink);font:inherit;font-size:18px;font-weight:700}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:11px 14px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--ink);font:inherit;font-size:15px;font-weight:600}
+.btn.pri{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+.btn.ghost{border-color:transparent;color:var(--muted)}
+.row{display:flex;gap:8px}.row>*{flex:1}
+.sub{margin-top:8px;text-align:center}
+.sub label{color:var(--accent);font-weight:600;font-size:15px}
+#preview{width:100%;border-radius:10px;display:block;background:#000;max-height:260px;object-fit:contain}
+.tools{display:flex;gap:8px;margin-top:8px}
+.status{display:flex;align-items:center;gap:10px;padding:12px;border-radius:10px;background:var(--soft);color:var(--accent);font-weight:600;margin-top:10px}
+.spin{width:18px;height:18px;border:3px solid currentColor;border-right-color:transparent;border-radius:50%;animation:s .8s linear infinite}
+@keyframes s{to{transform:rotate(360deg)}}
+.f{margin-bottom:10px}
+.f label{display:block;font-size:12.5px;color:var(--muted);font-weight:600;margin-bottom:3px;text-transform:uppercase;letter-spacing:.03em}
+.f input,.f select,.f textarea{width:100%;padding:11px 12px;border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--ink);font:inherit}
+.f input.miss{border-color:var(--bad);background:var(--bad-soft)}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.note{padding:10px 12px;border-radius:10px;font-size:14px;margin-bottom:10px}
+.note.warn{background:var(--warn-soft);color:var(--warn)}.note.ok{background:var(--ok-soft);color:var(--ok)}.note.bad{background:var(--bad-soft);color:var(--bad)}
+details{margin:6px 0 10px}summary{color:var(--muted);font-size:14px;font-weight:600;padding:4px 0}
+pre{white-space:pre-wrap;font-size:12px;background:var(--bg);padding:8px;border-radius:8px;max-height:220px;overflow:auto}
+.lock{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--muted);margin:2px 0 12px}
+.lock input{width:20px;height:20px}
+.recent .it{display:flex;justify-content:space-between;gap:8px;padding:8px 0;border-bottom:1px solid var(--line);font-size:14px}
+.recent .it:last-child{border:0}
+.chip{font-size:11.5px;font-weight:700;padding:2px 8px;border-radius:99px;background:var(--soft);color:var(--accent);white-space:nowrap}
+.chip.w{background:var(--warn-soft);color:var(--warn)}
+.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:12px 18px;border-radius:12px;font-weight:600;font-size:15px;opacity:0;transition:.25s;pointer-events:none;max-width:90%}
+.toast.on{opacity:1}
+.hide{display:none!important}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header><h1>📄 Hard Copy Scanner</h1><a id="sheetLink" href="#" target="_blank">Open Sheet ↗</a></header>
+  <div class="stats"><div class="stat"><b id="sToday">–</b><span>scanned today</span></div><div class="stat"><b id="sTotal">–</b><span>total in sheet</span></div></div>
+
+  <!-- step 1: capture -->
+  <div id="capture" class="card">
+    <label class="big" for="cam">📷 Scan cover page</label>
+    <input id="cam" type="file" accept="image/*" capture="environment" class="hide">
+    <div class="sub"><label for="gal">or choose a photo from gallery</label><input id="gal" type="file" accept="image/*" class="hide"></div>
+  </div>
+
+  <!-- step 2: review -->
+  <div id="review" class="card hide">
+    <img id="preview" alt="Cover photo">
+    <div class="tools"><button class="btn" id="rotL">⟲ Rotate</button><button class="btn" id="rotR">⟳ Rotate</button><button class="btn" id="reread">↻ Read again</button></div>
+    <div id="busy" class="status"><div class="spin"></div><span id="busyMsg">Reading the cover…</span></div>
+
+    <form id="form" class="hide" autocomplete="off" style="margin-top:12px">
+      <div id="notes"></div>
+      <div class="two">
+        <div class="f"><label>File type</label><select id="type"><option>Assignment</option><option>Lab file</option><option>Project report</option><option>Document</option></select></div>
+        <div class="f"><label>Course code</label><input id="courseCode" autocapitalize="characters"></div>
+      </div>
+      <div class="f"><label>Subject</label><input id="courseName" list="subjects"></div>
+      <datalist id="subjects"><option value="Operating Systems"><option value="Algorithms for Intelligent Systems and Robotics"></datalist>
+      <div class="f"><label>Student name</label><input id="name" autocapitalize="words"></div>
+      <div class="two">
+        <div class="f"><label>SAP ID</label><input id="sap" inputmode="numeric"></div>
+        <div class="f"><label>Batch</label><input id="batch"></div>
+      </div>
+      <div class="f"><label>GitHub repo (if any)</label><input id="github" inputmode="url" autocapitalize="off"></div>
+      <details><summary>More details</summary>
+        <div class="f" style="margin-top:8px"><label>Title / topic</label><input id="title"></div>
+        <div class="two">
+          <div class="f"><label>Roll no</label><input id="roll" autocapitalize="characters"></div>
+          <div class="f"><label>Date on cover</label><input id="coverDate" type="date"></div>
+        </div>
+        <div class="f"><label>Remarks</label><input id="remarks" placeholder="e.g. pages missing, no index"></div>
+      </details>
+      <label class="lock"><input type="checkbox" id="lock"> Keep type, subject &amp; title for the next scans</label>
+      <div class="row"><button type="button" class="btn ghost" id="discard">Discard</button><button type="submit" class="btn pri" id="saveBtn" style="flex:2">✓ Save to Sheet</button></div>
+      <details><summary>Text read from photo</summary><pre id="raw"></pre></details>
+    </form>
+  </div>
+
+  <div class="card"><b style="font-size:15px">Download</b>
+    <div class="row" style="margin-top:8px"><button class="btn" id="dlCsv">⬇ CSV</button><button class="btn" id="dlJson">⬇ JSON backup</button></div>
+    <div style="color:var(--muted);font-size:13px;margin-top:6px">A JSON backup is also updated automatically in Drive › Hard Copy Scans after every save.</div></div>
+  <div class="card recent"><b style="font-size:15px">This session</b><div id="recent"><div style="color:var(--muted);font-size:14px;padding-top:6px">Nothing scanned yet.</div></div></div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+const $=id=>document.getElementById(id);
+const FIELDS=['type','courseCode','courseName','name','sap','batch','github','title','roll','coverDate','remarks'];
+const STICKY=['type','courseCode','courseName','title'];
+let img=null, rot=0, current=null, sticky=null, recent=[];
+
+function toast(msg){const t=$('toast');t.textContent=msg;t.classList.add('on');clearTimeout(t._h);t._h=setTimeout(()=>t.classList.remove('on'),2600)}
+function busy(on,msg){$('busy').classList.toggle('hide',!on);if(msg)$('busyMsg').textContent=msg}
+function esc(s){return String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+function call(fn,...args){return new Promise((res,rej)=>google.script.run.withSuccessHandler(res).withFailureHandler(rej)[fn](...args))}
+
+function refreshInfo(){call('getInfo').then(i=>{$('sheetLink').href=i.sheetUrl;$('sToday').textContent=i.today;$('sTotal').textContent=i.total}).catch(()=>{})}
+refreshInfo();
+
+/* --- image handling: shrink to ≤1800 px, apply rotation --- */
+function loadFile(file){
+  if(!file)return;
+  const url=URL.createObjectURL(file);const im=new Image();
+  im.onload=()=>{img=im;rot=0;$('capture').classList.add('hide');$('review').classList.remove('hide');read()};
+  im.onerror=()=>toast('Could not open that image');
+  im.src=url;
+}
+function render(){
+  const max=1800,s=Math.min(1,max/Math.max(img.naturalWidth,img.naturalHeight));
+  const w=Math.round(img.naturalWidth*s),h=Math.round(img.naturalHeight*s);
+  const c=document.createElement('canvas');const sw=rot%180!==0;
+  c.width=sw?h:w;c.height=sw?w:h;const x=c.getContext('2d');
+  x.translate(c.width/2,c.height/2);x.rotate(rot*Math.PI/180);x.drawImage(img,-w/2,-h/2,w,h);
+  const d=c.toDataURL('image/jpeg',0.85);$('preview').src=d;return d;
+}
+$('cam').onchange=e=>{loadFile(e.target.files[0]);e.target.value=''};
+$('gal').onchange=e=>{loadFile(e.target.files[0]);e.target.value=''};
+$('rotL').onclick=()=>{rot=(rot+270)%360;render()};
+$('rotR').onclick=()=>{rot=(rot+90)%360;render()};
+$('reread').onclick=()=>{if(current&&current.photoId)call('discardScan',current.photoId);read()};
+
+/* --- OCR via Apps Script --- */
+function read(){
+  const data=render();
+  $('form').classList.add('hide');busy(true,'Reading the cover…');current=null;
+  call('processScan',data).then(r=>{current=r;fill(r)}).catch(err=>{busy(false);
+    $('form').classList.remove('hide');$('notes').innerHTML=`<div class="note bad">Could not read the photo: ${esc(err.message||err)}. You can type the details and save.</div>`;
+    current={fields:{},photoId:null,photoUrl:''}});
+}
+function fill(r){
+  busy(false);const f=r.fields||{};
+  FIELDS.forEach(k=>$(k).value=f[k]||'');
+  if(f.type&&![...$('type').options].some(o=>o.value===f.type))$('type').add(new Option(f.type));
+  $('type').value=f.type||'Assignment';
+  if($('lock').checked&&sticky)STICKY.forEach(k=>{if(!$(k).value||k==='type')$(k).value=sticky[k]});
+  $('raw').textContent=r.text||'(no text found)';
+  const notes=[];
+  if(r.inRoster)notes.push('<div class="note ok">✓ SAP ID found in your Roster tab — name and batch filled from it.</div>');
+  if(!f.sap&&!f.name)notes.push('<div class="note warn">Couldn\'t find a name or SAP ID. Try rotating the photo so the text is upright, then “Read again”, or type them in.</div>');
+  $('notes').innerHTML=notes.join('');
+  $('form').classList.remove('hide');mark();checkDup();
+}
+function mark(){['name','sap','courseName'].forEach(k=>$(k).classList.toggle('miss',!$(k).value.trim()))}
+['name','sap','courseName'].forEach(k=>$(k).addEventListener('input',mark));
+let dupT;$('sap').addEventListener('input',()=>{clearTimeout(dupT);dupT=setTimeout(checkDup,600)});
+function checkDup(){
+  const sap=$('sap').value.trim();if(!sap)return;
+  call('checkDuplicate',sap,$('courseCode').value.trim(),$('title').value.trim()).then(row=>{
+    const ex=$('dupNote');if(ex)ex.remove();
+    if(row)$('notes').insertAdjacentHTML('beforeend',`<div class="note warn" id="dupNote">⚠ This student's copy is already in the sheet (row ${row}). Saving again will mark it as a duplicate.</div>`);
+  }).catch(()=>{});
+}
+
+/* --- save / discard --- */
+$('form').onsubmit=e=>{
+  e.preventDefault();
+  const f={};FIELDS.forEach(k=>f[k]=$(k).value.trim());
+  f.courseCode=f.courseCode.toUpperCase();
+  if(!f.name&&!f.sap){toast('Add at least a name or SAP ID');return}
+  f.photoUrl=current&&current.photoUrl||'';
+  $('saveBtn').disabled=true;$('saveBtn').textContent='Saving…';
+  call('saveRecord',f).then(res=>{
+    if($('lock').checked){sticky={};STICKY.forEach(k=>sticky[k]=f[k])}
+    recent.unshift({...f,late:res.late,dup:res.duplicateOf,at:res.scanDate+' '+res.scanTime});
+    drawRecent();toast(`Saved — row ${res.row}${res.late==='Yes'?' (late)':''}`);
+    $('sTotal').textContent=res.total;$('sToday').textContent=(+$('sToday').textContent||0)+1;
+    reset();
+  }).catch(err=>toast('Save failed: '+(err.message||err))).finally(()=>{$('saveBtn').disabled=false;$('saveBtn').textContent='✓ Save to Sheet'});
+};
+$('discard').onclick=()=>{if(current&&current.photoId)call('discardScan',current.photoId);reset()};
+function reset(){current=null;img=null;$('review').classList.add('hide');$('form').classList.add('hide');$('capture').classList.remove('hide');window.scrollTo(0,0)}
+function dl(kind,btn){const t=btn.textContent;btn.disabled=true;btn.textContent='Preparing…';
+  call('exportFile',kind).then(r=>{toast(`${r.count} records ready`);window.open(r.url,'_blank')}).catch(e=>toast('Export failed: '+(e.message||e))).finally(()=>{btn.disabled=false;btn.textContent=t})}
+$('dlCsv').onclick=e=>dl('csv',e.currentTarget);$('dlJson').onclick=e=>dl('json',e.currentTarget);
+function drawRecent(){
+  $('recent').innerHTML=recent.slice(0,15).map(r=>`<div class="it"><div><b>${esc(r.name||'—')}</b> · ${esc(r.sap)}<br><span style="color:var(--muted)">${esc(r.type)} · ${esc(r.courseName||r.courseCode)}${r.batch?' · '+esc(r.batch):''}<br>🕒 ${esc(r.at)}</span></div>
+   <div>${r.dup?'<span class="chip w">dup</span> ':''}${r.late==='Yes'?'<span class="chip w">late</span>':'<span class="chip">saved</span>'}</div></div>`).join('');
+}
+</script>
+</body>
+</html>

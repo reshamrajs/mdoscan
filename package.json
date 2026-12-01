@@ -1,0 +1,8 @@
+{
+  "name": "mdoscan",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Scan hard-copy assignment and lab-file covers with a phone and log them to Google Sheets",
+  "scripts": { "test": "node --test test/*.test.js" },
+  "license": "MIT"
+}
