@@ -26,6 +26,7 @@ It has two parts:
 
 - **Reads:** file type (Assignment / Lab file / Project report), student name, SAP ID, batch, subject, course code, GitHub repo, title, roll number, date on the cover
 - **Records:** scan date, scan time and a link to the photo
+- **Beeps like a barcode scanner:** one beep when a cover is read, a double beep when it is saved, and a low buzz for a duplicate, a late copy or an unreadable photo. The phone also vibrates. Tap 🔊 to mute.
 - **Flags:** duplicates (same SAP ID, course and title), late submissions (from a *Deadlines* tab)
 - **Roster tab (optional):** when the SAP ID matches your class list, the name and batch come from the list, so OCR spelling slips don't matter
 - **Exports:** a JSON backup in Drive that is rewritten after every save, and a one-tap CSV that opens cleanly in Excel

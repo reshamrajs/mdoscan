@@ -53,7 +53,7 @@ pre{white-space:pre-wrap;font-size:12px;background:var(--bg);padding:8px;border-
 </head>
 <body>
 <div class="wrap">
-  <header><h1>📄 Hard Copy Scanner</h1><a id="sheetLink" href="#" target="_blank">Open Sheet ↗</a></header>
+  <header><h1>📄 Hard Copy Scanner</h1><button id="sndBtn" class="btn ghost" style="padding:6px 8px" title="Scan beep on/off">🔊</button><a id="sheetLink" href="#" target="_blank">Open Sheet ↗</a></header>
   <div class="stats"><div class="stat"><b id="sToday">–</b><span>scanned today</span></div><div class="stat"><b id="sTotal">–</b><span>total in sheet</span></div></div>
 
   <!-- step 1: capture -->
@@ -110,6 +110,30 @@ const FIELDS=['type','courseCode','courseName','name','sap','batch','github','ti
 const STICKY=['type','courseCode','courseName','title'];
 let img=null, rot=0, current=null, sticky=null, recent=[];
 
+/* --- scanner beep (Web Audio, no files) + vibration --- */
+const SND_KEY='mdoscan-sound';
+let actx=null, soundOn=true;
+try{soundOn=localStorage.getItem(SND_KEY)!=='off'}catch(e){}
+function unlockAudio(){try{actx=actx||new (window.AudioContext||window.webkitAudioContext)();if(actx.state==='suspended')actx.resume();}catch(e){}}
+function tone(freq,start,dur,type,vol){
+  const o=actx.createOscillator(),g=actx.createGain();o.type=type||'square';o.frequency.value=freq;
+  const t=actx.currentTime+start;g.gain.setValueAtTime(0.0001,t);g.gain.exponentialRampToValueAtTime(vol||0.25,t+0.008);
+  g.gain.setValueAtTime(vol||0.25,t+dur-0.02);g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+  o.connect(g).connect(actx.destination);o.start(t);o.stop(t+dur+0.02);
+}
+// kind: 'ok' = classic scanner beep, 'saved' = double beep, 'warn' = low buzz
+function beep(kind){
+  if(navigator.vibrate)try{navigator.vibrate(kind==='warn'?[80,60,80]:kind==='saved'?[40,40,40]:60)}catch(e){}
+  if(!soundOn)return;unlockAudio();if(!actx)return;
+  if(kind==='warn'){tone(220,0,0.16,'sawtooth',0.2);tone(220,0.22,0.16,'sawtooth',0.2)}
+  else if(kind==='saved'){tone(2000,0,0.07);tone(2600,0.1,0.09)}
+  else tone(1850,0,0.13);
+}
+document.addEventListener('pointerdown',unlockAudio,{passive:true});
+document.addEventListener('keydown',unlockAudio);
+function drawSnd(){$('sndBtn').textContent=soundOn?'🔊':'🔇'}
+$('sndBtn').onclick=()=>{soundOn=!soundOn;try{localStorage.setItem(SND_KEY,soundOn?'on':'off')}catch(e){}drawSnd();if(soundOn)beep('ok')};drawSnd();
+
 function toast(msg){const t=$('toast');t.textContent=msg;t.classList.add('on');clearTimeout(t._h);t._h=setTimeout(()=>t.classList.remove('on'),2600)}
 function busy(on,msg){$('busy').classList.toggle('hide',!on);if(msg)$('busyMsg').textContent=msg}
 function esc(s){return String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
@@ -144,7 +168,7 @@ $('reread').onclick=()=>{if(current&&current.photoId)call('discardScan',current.
 function read(){
   const data=render();
   $('form').classList.add('hide');busy(true,'Reading the cover…');current=null;
-  call('processScan',data).then(r=>{current=r;fill(r)}).catch(err=>{busy(false);
+  call('processScan',data).then(r=>{current=r;fill(r)}).catch(err=>{busy(false);beep('warn');
     $('form').classList.remove('hide');$('notes').innerHTML=`<div class="note bad">Could not read the photo: ${esc(err.message||err)}. You can type the details and save.</div>`;
     current={fields:{},photoId:null,photoUrl:''}});
 }
@@ -160,6 +184,7 @@ function fill(r){
   if(!f.sap&&!f.name)notes.push('<div class="note warn">Couldn\'t find a name or SAP ID. Try rotating the photo so the text is upright, then “Read again”, or type them in.</div>');
   $('notes').innerHTML=notes.join('');
   $('form').classList.remove('hide');mark();checkDup();
+  beep(f.sap||f.name?'ok':'warn');
 }
 function mark(){['name','sap','courseName'].forEach(k=>$(k).classList.toggle('miss',!$(k).value.trim()))}
 ['name','sap','courseName'].forEach(k=>$(k).addEventListener('input',mark));
@@ -168,6 +193,7 @@ function checkDup(){
   const sap=$('sap').value.trim();if(!sap)return;
   call('checkDuplicate',sap,$('courseCode').value.trim(),$('title').value.trim()).then(row=>{
     const ex=$('dupNote');if(ex)ex.remove();
+    if(row)beep('warn');
     if(row)$('notes').insertAdjacentHTML('beforeend',`<div class="note warn" id="dupNote">⚠ This student's copy is already in the sheet (row ${row}). Saving again will mark it as a duplicate.</div>`);
   }).catch(()=>{});
 }
@@ -177,16 +203,16 @@ $('form').onsubmit=e=>{
   e.preventDefault();
   const f={};FIELDS.forEach(k=>f[k]=$(k).value.trim());
   f.courseCode=f.courseCode.toUpperCase();
-  if(!f.name&&!f.sap){toast('Add at least a name or SAP ID');return}
+  if(!f.name&&!f.sap){beep('warn');toast('Add at least a name or SAP ID');return}
   f.photoUrl=current&&current.photoUrl||'';
   $('saveBtn').disabled=true;$('saveBtn').textContent='Saving…';
   call('saveRecord',f).then(res=>{
     if($('lock').checked){sticky={};STICKY.forEach(k=>sticky[k]=f[k])}
-    recent.unshift({...f,late:res.late,dup:res.duplicateOf,at:res.scanDate+' '+res.scanTime});
-    drawRecent();toast(`Saved — row ${res.row}${res.late==='Yes'?' (late)':''}`);
+    recent.unshift({...f,late:res.late,dup:res.duplicateOf,at:res.scanDate?res.scanDate+' '+res.scanTime:new Date().toLocaleString()});
+    beep(res.late==='Yes'||res.duplicateOf?'warn':'saved');drawRecent();toast(`Saved — row ${res.row}${res.late==='Yes'?' (late)':''}`);
     $('sTotal').textContent=res.total;$('sToday').textContent=(+$('sToday').textContent||0)+1;
     reset();
-  }).catch(err=>toast('Save failed: '+(err.message||err))).finally(()=>{$('saveBtn').disabled=false;$('saveBtn').textContent='✓ Save to Sheet'});
+  }).catch(err=>{beep('warn');toast('Save failed: '+(err.message||err))}).finally(()=>{$('saveBtn').disabled=false;$('saveBtn').textContent='✓ Save to Sheet'});
 };
 $('discard').onclick=()=>{if(current&&current.photoId)call('discardScan',current.photoId);reset()};
 function reset(){current=null;img=null;$('review').classList.add('hide');$('form').classList.add('hide');$('capture').classList.remove('hide');window.scrollTo(0,0)}

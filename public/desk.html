@@ -110,6 +110,7 @@ dialog::backdrop{background:rgba(0,0,0,.4)}
   </nav>
   <div class="spacer"></div>
   <a class="btn sm" href="./" style="text-decoration:none">← MDoScan</a>
+  <button class="btn sm" id="sndBtn" title="Scan beep on/off">🔊 Beep</button>
   <button class="btn sm" id="themeBtn" title="Toggle theme">◐ Theme</button>
 </div></header>
 <main id="app"></main>
@@ -133,6 +134,29 @@ const asg=id=>S.assignments.find(a=>a.id===id);
 const subsOf=aid=>(S.subs[aid]||(S.subs[aid]={}));
 let view='dash', deskA=null, deskFilter='all', deskQ='';
 
+/* --- scanner beep (Web Audio, no files) + vibration --- */
+const SND_KEY='hardcopy-desk-sound';
+let actx=null, soundOn=true;
+try{soundOn=localStorage.getItem(SND_KEY)!=='off'}catch(e){}
+function unlockAudio(){try{actx=actx||new (window.AudioContext||window.webkitAudioContext)();if(actx.state==='suspended')actx.resume();}catch(e){}}
+function tone(freq,start,dur,type,vol){
+  const o=actx.createOscillator(),g=actx.createGain();o.type=type||'square';o.frequency.value=freq;
+  const t=actx.currentTime+start;g.gain.setValueAtTime(0.0001,t);g.gain.exponentialRampToValueAtTime(vol||0.25,t+0.008);
+  g.gain.setValueAtTime(vol||0.25,t+dur-0.02);g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+  o.connect(g).connect(actx.destination);o.start(t);o.stop(t+dur+0.02);
+}
+// kind: 'ok' = classic scanner beep, 'saved' = double beep, 'warn' = low buzz
+function beep(kind){
+  if(navigator.vibrate)try{navigator.vibrate(kind==='warn'?[80,60,80]:kind==='saved'?[40,40,40]:60)}catch(e){}
+  if(!soundOn)return;unlockAudio();if(!actx)return;
+  if(kind==='warn'){tone(220,0,0.16,'sawtooth',0.2);tone(220,0.22,0.16,'sawtooth',0.2)}
+  else if(kind==='saved'){tone(2000,0,0.07);tone(2600,0.1,0.09)}
+  else tone(1850,0,0.13);
+}
+document.addEventListener('pointerdown',unlockAudio,{passive:true});
+document.addEventListener('keydown',unlockAudio);
+
+
 /* ---------- theme ---------- */
 try{const t=localStorage.getItem(KEY+'-theme');if(t)document.documentElement.dataset.theme=t}catch(e){}
 $('#themeBtn').onclick=()=>{
@@ -141,6 +165,8 @@ $('#themeBtn').onclick=()=>{
   try{localStorage.setItem(KEY+'-theme',t)}catch(e){}
 };
 
+function drawSnd(){$('#sndBtn').textContent=soundOn?'🔊 Beep':'🔇 Beep'}
+$('#sndBtn').onclick=()=>{soundOn=!soundOn;try{localStorage.setItem(SND_KEY,soundOn?'on':'off')}catch(e){}drawSnd();if(soundOn)beep('ok')};drawSnd();
 /* ---------- helpers ---------- */
 function stats(a){
   const c=course(a.courseId);const roster=c?c.students:[];const subs=subsOf(a.id);
@@ -213,7 +239,7 @@ window.act=(kind,sap)=>{
   else if(kind==='undo'){if(!confirm('Clear this submission record?'))return;delete subs[sap]}
   save();render();
 };
-function flash(type,msg){const f=$('#flash');if(!f)return;f.className='flash '+type;f.textContent=msg}
+function flash(type,msg){beep(type==='ok'?'ok':'warn');const f=$('#flash');if(!f)return;f.className='flash '+type;f.textContent=msg}
 
 /* ---------- views ---------- */
 const V={};
