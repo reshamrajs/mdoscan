@@ -1,5 +1,5 @@
 import { googleKeys, verifyGoogleIdToken, signSession, readSession, getCookie, emailAllowed } from '../_auth.js';
-import { FIELDS, cleanFields, score } from '../../public/fields.js';
+import { FIELDS, cleanFields, cleanMembers, score } from '../../public/fields.js';
 
 /**
  * MDoScan API — Cloudflare Pages Function (free plan friendly).
@@ -23,11 +23,15 @@ import { FIELDS, cleanFields, score } from '../../public/fields.js';
 
 const MODELS = ['@cf/meta/llama-4-scout-17b-16e-instruct', '@cf/mistralai/mistral-small-3.1-24b-instruct'];
 const TZ = 'Asia/Kolkata';
+// One CSV row per student: a group project report with 5 students gives 5 rows sharing the same Record ID.
 const CSV_COLS = [
   ['Scan date', 'scanDate'], ['Scan time', 'scanTime'], ['Type', 'type'], ['Subject', 'subject'], ['Course code', 'courseCode'],
-  ['Student name', 'name'], ['SAP ID', 'sap'], ['Batch', 'batch'], ['GitHub repo', 'github'], ['Title', 'title'],
+  ['Student name', 'name'], ['SAP ID', 'sap'], ['Batch', 'batch'], ['Project No', 'projectNo'], ['Group No', 'groupNo'],
+  ['Student no. in group', 'memberNo'], ['Group size', 'groupSize'], ['GitHub repo', 'github'], ['Title', 'title'],
   ['Roll No', 'roll'], ['Date on cover', 'coverDate'], ['Remarks', 'remarks'], ['Duplicate?', 'duplicate'], ['Read by', 'source'], ['Record ID', 'id']
 ];
+const csvRows = r => (r.members && r.members.length ? r.members : [{ name: r.name, sap: r.sap }])
+  .map((m, i, all) => ({ ...r, name: m.name, sap: m.sap, memberNo: all.length > 1 ? i + 1 : '', groupSize: all.length > 1 ? all.length : '' }));
 
 const json = (data, status = 200, extra = {}) =>
   new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...extra } });
@@ -41,7 +45,7 @@ function nowIST() {
   return { iso: d.toISOString(), day: `${parts.year}-${parts.month}-${parts.day}`, scanDate: `${parts.day}/${parts.month}/${parts.year}`, scanTime: `${parts.hour}:${parts.minute}:${parts.second}` };
 }
 
-const PROMPT = `You are reading the COVER PAGE of a student's printed assignment or lab file (an Indian university, e.g. UPES Dehradun).
+const PROMPT = `You are reading the COVER PAGE of a student's (or a student group's) printed assignment, lab file or project report (an Indian university, e.g. UPES Dehradun).
 The photo may be rotated, tilted or taken at an angle. Read it carefully and return ONLY a JSON object with exactly these keys:
 {
  "type": "Assignment" | "Lab file" | "Project report" | "Document",   // "Laboratory report", "Lab record", "Practical file" => "Lab file"
@@ -51,7 +55,10 @@ The photo may be rotated, tilted or taken at an angle. Read it carefully and ret
  "batch": "batch / cohort / section exactly as written, or empty",
  "courseCode": "course code like CSEG2060, or empty",
  "subject": "course / subject name, e.g. Operating Systems",
- "title": "assignment title or topic, e.g. 'Unit VI: File Systems and Disk Management' or 'Experiments 1 to 8'",
+ "title": "assignment / project title or topic, e.g. 'Unit VI: File Systems and Disk Management' or 'Experiments 1 to 8' (join a title printed over two lines)",
+ "projectNo": "project number like P06, or empty",
+ "groupNo": "group number, or empty",
+ "members": [{"name": "", "sap": ""}],   // EVERY student listed (group projects often have a table of names and SAP IDs), in printed order; [] for a single student
  "github": "full GitHub repository URL if printed, else empty",
  "coverDate": "date of submission as YYYY-MM-DD, or empty"
 }
@@ -88,7 +95,7 @@ async function extractOne(env, image) {
     try {
       const out = await env.AI.run(model, {
         messages: [{ role: 'user', content: [{ type: 'text', text: PROMPT }, { type: 'image_url', image_url: { url: image } }] }],
-        max_tokens: 400, temperature: 0
+        max_tokens: 700, temperature: 0
       });
       return { fields: cleanFields(parseModelJSON(out)), model };
     } catch (e) { lastErr = e; console.log('AI', model, String(e && e.message).split('\n')[0]); }
@@ -233,6 +240,8 @@ export async function onRequest({ request, env, params }) {
       const r = { id: crypto.randomUUID().slice(0, 12), scannedAt: t.iso, scanDate: t.scanDate, scanTime: t.scanTime,
         source: ['phone', 'ai', 'manual'].includes(body.source) ? body.source : 'manual' };
       FIELDS.forEach(k => { r[k] = clip(body.record && body.record[k], 300); });
+      r.members = cleanMembers(body.record && body.record.members);
+      if (r.members.length) { r.name = r.name || r.members[0].name; r.sap = r.sap || r.members[0].sap; }
       if (!r.name && !r.sap) return json({ error: 'Need at least a name or SAP ID' }, 400);
       return json(await st.insertRecord(sub, r));
     }
@@ -249,7 +258,7 @@ export async function onRequest({ request, env, params }) {
       const recs = await st.listRecords(sub);
       const stamp = t.day;
       if (fmt === 'csv') {
-        const rows = [CSV_COLS.map(c => c[0])].concat(recs.slice().reverse().map(r => CSV_COLS.map(c => r[c[1]])));
+        const rows = [CSV_COLS.map(c => c[0])].concat(recs.slice().reverse().flatMap(csvRows).map(r => CSV_COLS.map(c => r[c[1]])));
         return new Response('﻿' + rows.map(r => r.map(csvCell).join(',')).join('\r\n'), { headers: {
           'content-type': 'text/csv; charset=utf-8', 'content-disposition': `attachment; filename="mdoscan_${stamp}.csv"`, 'cache-control': 'no-store' } });
       }

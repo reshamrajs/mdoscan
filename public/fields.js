@@ -9,7 +9,8 @@ export const KNOWN_COURSES = {
   CSEG2060: 'Operating Systems',
   CSAI4014: 'Algorithms for Intelligent Systems and Robotics'
 };
-export const FIELDS = ['type', 'subject', 'courseCode', 'name', 'sap', 'batch', 'github', 'title', 'roll', 'coverDate', 'remarks'];
+export const FIELDS = ['type', 'subject', 'courseCode', 'name', 'sap', 'batch', 'github', 'title', 'roll', 'coverDate', 'remarks', 'projectNo', 'groupNo'];
+export const MAX_MEMBERS = 12;
 const clip = (v, n) => String(v == null ? '' : v).trim().slice(0, n);
 
 export function titleCase(s) {
@@ -19,9 +20,30 @@ export function titleCase(s) {
     .replace(/(\S) (And|Of|The|For|On|In|To|With)\b/g, (m, a, w) => a + ' ' + w.toLowerCase());
 }
 
+/** Group members of a project report: [{name, sap}], cleaned, teacher removed, at most MAX_MEMBERS. */
+export function cleanMembers(list) {
+  if (typeof list === 'string') { try { list = JSON.parse(list); } catch (e) { list = []; } }
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  for (const m of list.slice(0, MAX_MEMBERS * 2)) {
+    if (!m || typeof m !== 'object') continue;
+    let name = clip(m.name, 80).replace(/\s+/g, ' ').replace(/\s*\.$/, '');
+    const d = clip(m.sap, 20).replace(/\D/g, '');
+    const sap = /^\d{8,10}$/.test(d) ? d : clip(m.sap, 20);
+    if (/resham|shiv?wanshi/i.test(name)) continue;
+    if (name && name === name.toUpperCase()) name = titleCase(name);
+    if (name || sap) out.push({ name, sap });
+    if (out.length >= MAX_MEMBERS) break;
+  }
+  return out;
+}
+
 export function cleanFields(raw) {
   const f = {};
   FIELDS.forEach(k => { f[k] = clip(raw && raw[k], 200); });
+  f.members = cleanMembers(raw && raw.members);
+  f.projectNo = f.projectNo.replace(/^(project\s*no\.?\s*[:\-]?\s*)/i, '');
+  f.groupNo = f.groupNo.replace(/^(group\s*no\.?\s*[:\-]?\s*)/i, '');
   const t = f.type.toLowerCase();
   f.type = /lab|practical|experiment/.test(t) ? 'Lab file' : /assign/.test(t) ? 'Assignment' : /project/.test(t) ? 'Project report' : (f.type ? 'Document' : '');
   const sap = f.sap.replace(/\D/g, '');
@@ -42,6 +64,17 @@ export function cleanFields(raw) {
   if (f.github && !/github\.com\//i.test(f.github)) f.github = '';
   if (f.github) f.github = 'https://' + f.github.replace(/^https?:\/\//i, '').replace(/\s+/g, '');
   if (f.coverDate && !/^\d{4}-\d{2}-\d{2}$/.test(f.coverDate)) f.coverDate = '';
+  // a group report: the first student is also the record's main name / SAP ID
+  if (f.members.length === 1 && !f.projectNo && !f.groupNo && f.type !== 'Project report') {
+    if (!f.name) f.name = f.members[0].name;
+    if (!f.sap) f.sap = f.members[0].sap;
+    f.members = [];
+  }
+  if (f.members.length) {
+    f.name = f.members[0].name || f.name;
+    f.sap = f.members[0].sap || f.sap;
+    if (f.type === 'Document' || !f.type) f.type = 'Project report';
+  }
   return f;
 }
 
@@ -57,11 +90,14 @@ export function score(f) {
   if (/^[A-Za-z][A-Za-z .']{2,40}$/.test(f.name) && f.name.split(' ').length <= 4) s += 1;
   if (f.batch && f.batch.length <= 30 && !/sap|id/i.test(f.batch)) s += 1;
   if (f.type && f.type !== 'Document') s += 1;
+  if (f.members && f.members.length > 1) s += Math.min(4, f.members.filter(m => /^5\d{8}$/.test(m.sap)).length);
   return s;
 }
 
 /** Good enough to skip the AI: a valid SAP ID, a name, a subject and a type. */
 export function goodEnough(f) {
+  if (f.members && f.members.length > 1)
+    return f.members.every(m => /^5\d{8}$/.test(m.sap) && /^[A-Za-z][A-Za-z .']{2,40}$/.test(m.name)) && !!f.subject && !!f.type;
   return /^5\d{8}$/.test(f.sap) && /^[A-Za-z][A-Za-z .']{2,40}$/.test(f.name) && !!f.subject && !!f.type && f.type !== 'Document';
 }
 
@@ -86,7 +122,7 @@ function parseText(raw) {
   let text = String(raw || '').replace(/\r/g, '').replace(/[‘’`]/g, "'").replace(/[“”]/g, '"');
   let joined = text.replace(/-\s*\n\s*/g, '-');
   let lines = text.split('\n').map(cleanLine_).filter(function (l) { return l.length > 0; });
-  let f = { name: '', sap: '', roll: '', courseCode: '', courseName: '', type: '', title: '', batch: '', coverDate: '', github: '' };
+  let f = { name: '', sap: '', roll: '', courseCode: '', courseName: '', type: '', title: '', batch: '', coverDate: '', github: '', projectNo: '', groupNo: '' };
   let m, i;
 
   // SAP ID: 9 digits starting with 5 (5001xxxxx, 5900xxxxx)
@@ -157,7 +193,11 @@ function parseText(raw) {
   }
   if (!f.title) {
     for (i = 0; i < lines.length; i++) {
-      if (/report on$/i.test(lines[i]) && lines[i + 1]) { f.title = lines[i + 1]; break; }
+      if (/report on$/i.test(lines[i]) && lines[i + 1]) {
+        f.title = lines[i + 1];
+        if (lines[i + 2] && /^[A-Za-z][A-Za-z ,:&()'\-]{3,90}$/.test(lines[i + 2]) && !/submitted|course|^by$/i.test(lines[i + 2])) f.title += ' ' + lines[i + 2];
+        break;
+      }
     }
   }
 
@@ -216,6 +256,32 @@ function parseText(raw) {
     if (pick.mo >= 1 && pick.mo <= 12 && pick.d >= 1 && pick.d <= 31)
       f.coverDate = pick.y + '-' + ('0' + pick.mo).slice(-2) + '-' + ('0' + pick.d).slice(-2);
   }
+
+  // Project / group numbers
+  m = text.match(/project\s*no\.?\s*[:\-]?[ \t]*([A-Z]{0,2}\s?\d{1,3}[A-Z]?)\b/i);
+  if (m) f.projectNo = m[1].replace(/\s/g, '').toUpperCase();
+  m = text.match(/group\s*no\.?\s*[:\-]?[ \t]*([A-Z]?\d{1,3}[A-Z]?)\b/i);
+  if (m) f.groupNo = m[1].toUpperCase();
+  // the "Group No / Batch" labels and values are often printed in two columns: "Batch: 4" may be read as a lone number
+  if (!f.batch || /^(group|project)/i.test(f.batch)) {
+    m = text.match(/\bbatch\s*[:\-]?[ \t]*([A-Z]?\d{1,2}[A-Z]?)\b/i);
+    f.batch = m ? m[1] : '';
+  }
+
+  // Group members: table rows like "1 | Arunangshu Borthakur | 500121923"
+  f.members = [];
+  let seen = {};
+  for (i = 0; i < lines.length; i++) {
+    m = lines[i].match(/^(?:\d{1,2}\s*[|.)\]]?\s*)?([A-Za-z][A-Za-z .']{2,40}?)\s*[|\]\s]\s*(5\d{8})\b/);
+    if (!m || seen[m[2]]) continue;
+    let nm = cleanLine_(m[1]);
+    if (NOT_NAME_RE.test(nm) || LABEL_RE.test(nm)) continue;
+    seen[m[2]] = 1;
+    f.members.push({ name: titleCase_(nm), sap: m[2] });
+  }
+  if (f.members.length < 2) f.members = [];
+  else { f.name = f.members[0].name; f.sap = f.members[0].sap; f.type = f.type === 'Document' ? 'Project report' : f.type; }
+  if (/project\s+report/i.test(text) && f.type !== 'Lab file') f.type = 'Project report';
 
   // GitHub link (lines broken at a hyphen are re-joined)
   m = joined.match(/(?:https?:\/\/)?github\.com\/[A-Za-z0-9_.\-]+(?:\/[A-Za-z0-9_.\-]+)?/i);

@@ -33,7 +33,7 @@ The phone reads each cover with Tesseract.js and checks how sure it is of every 
 
 `AI_DAILY_BUDGET` (default 80) caps AI reads for everyone per day and `AI_USER_DAILY` (default 20) per user, so the free AI allowance is never exceeded. A failed AI read doesn't count. Admins (`ADMIN_EMAILS`) have no AI limit, and their reads don't use up the shared budget. When the AI is busy, the server retries, then tries the second model, then the phone retries once with a smaller copy.
 
-- **Reads:** file type (Assignment / Lab file / Project report), student name, SAP ID, batch, subject, course code, GitHub repo, title, roll number, date on the cover
+- **Reads:** file type (Assignment / Lab file / Project report), student name, SAP ID, all group members with their SAP IDs, project and group number, batch, subject, course code, GitHub repo, title, roll number, date on the cover
 - **Sideways photos:** a landscape photo is read at both quarter turns, and the more believable reading wins (a valid SAP ID, a known course code, the SAP ID matching the GitHub link)
 - **Records:** scan date and time in India time (IST), a duplicate flag (same SAP ID, course and title), search and filter by subject or type, and delete
 - **Beeps like a barcode scanner:** one beep when a cover is read, a double beep when it's saved, a low buzz for a duplicate or a failed read. The phone also vibrates. Tap 🔊 to mute.
@@ -46,8 +46,15 @@ The phone reads each cover with Tesseract.js and checks how sure it is of every 
 
 Models: `@cf/meta/llama-4-scout-17b-16e-instruct`, with `@cf/mistralai/mistral-small-3.1-24b-instruct` as a backup. Every scan is shown for a check before saving, and each record keeps where its reading came from (phone, AI or typed) in the CSV's "Read by" column.
 
+### Group project reports
+A project cover often lists several students in a table (S. No · Name · SAP ID) with a project number and group number.
+MDoScan reads every student into a **Group members** list (add, remove or correct rows before saving), plus **Project no** and **Group no**.
+Choosing *Project report* as the type opens the group list by hand. A student who is already in a saved group for the same course and title is flagged as a duplicate.
+The phone reader only accepts a group cover when it is sure of every member; otherwise the AI reads the table.
+
 ### CSV columns
-Scan date · Scan time · Type · Subject · Course code · Student name · SAP ID · Batch · GitHub repo · Title · Roll No · Date on cover · Remarks · Duplicate? · Record ID
+One row per student, so a group of 5 gives 5 rows with the same Record ID:
+Scan date · Scan time · Type · Subject · Course code · Student name · SAP ID · Batch · Project No · Group No · Student no. in group · Group size · GitHub repo · Title · Roll No · Date on cover · Remarks · Duplicate? · Read by · Record ID
 
 ### Run your own copy
 1. Create a Google OAuth client: [Google Cloud Console → Credentials](https://console.cloud.google.com/apis/credentials) → **Create credentials → OAuth client ID → Web application**.

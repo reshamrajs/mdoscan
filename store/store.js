@@ -5,14 +5,19 @@
  */
 import { DurableObject } from 'cloudflare:workers';
 
-const FIELDS = ['type', 'subject', 'courseCode', 'name', 'sap', 'batch', 'github', 'title', 'roll', 'coverDate', 'remarks'];
 const COLS = { type: 'type', subject: 'subject', courseCode: 'course_code', name: 'name', sap: 'sap', batch: 'batch', github: 'github',
-  title: 'title', roll: 'roll', coverDate: 'cover_date', remarks: 'remarks' };
+  title: 'title', roll: 'roll', coverDate: 'cover_date', remarks: 'remarks', projectNo: 'project_no', groupNo: 'group_no' };
+const FIELDS = Object.keys(COLS);
+/** Group members are kept as JSON text: [{name, sap}] */
+const membersText = list => JSON.stringify((Array.isArray(list) ? list : []).slice(0, 12)
+  .map(m => ({ name: clip(m && m.name, 80), sap: clip(m && m.sap, 20) })).filter(m => m.name || m.sap));
+const membersOf = t => { try { const a = JSON.parse(t || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; } };
 const clip = (v, n) => String(v == null ? '' : v).trim().slice(0, n);
 
 function rowToRecord(r) {
   const o = { id: r.id, scannedAt: r.scanned_at, scanDate: r.scan_date, scanTime: r.scan_time, duplicate: r.duplicate || '', source: r.source || '' };
   for (const [k, c] of Object.entries(COLS)) o[k] = r[c] || '';
+  o.members = membersOf(r.members);
   if (r.edited_at) o.editedAt = r.edited_at;
   return o;
 }
@@ -35,8 +40,12 @@ export class Store extends DurableObject {
         cover_date TEXT, remarks TEXT, duplicate TEXT, source TEXT, edited_at TEXT);
       CREATE INDEX IF NOT EXISTS rec_sub_time ON records(sub, scanned_at);
       CREATE INDEX IF NOT EXISTS rec_sub_sap ON records(sub, sap);
+      CREATE INDEX IF NOT EXISTS rec_sub_title ON records(sub, course_code, title);
       CREATE TABLE IF NOT EXISTS usage (day TEXT NOT NULL, who TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (day, who));
     `);
+    // columns added for group project reports (older stores lack them)
+    const have = new Set(this.sql.exec('PRAGMA table_info(records)').toArray().map(c => c.name));
+    for (const c of ['project_no', 'group_no', 'members']) if (!have.has(c)) this.sql.exec(`ALTER TABLE records ADD COLUMN ${c} TEXT`);
   }
 
   /* ---------- users ---------- */
@@ -89,19 +98,22 @@ export class Store extends DurableObject {
   countRecords(sub) { return this.sql.exec('SELECT COUNT(*) AS n FROM records WHERE sub = ?', sub).one().n; }
   insertRecord(sub, r) {
     let dup = null;
-    if (r.sap) {
-      dup = this.sql.exec(`SELECT scan_date, scan_time, id FROM records WHERE sub=? AND sap=? AND COALESCE(course_code,'')=? AND LOWER(TRIM(COALESCE(title,'')))=?
-        ORDER BY scanned_at LIMIT 1`, sub, r.sap, r.courseCode || '', (r.title || '').toLowerCase().trim()).toArray()[0] || null;
+    const saps = new Set([r.sap, ...(r.members || []).map(m => m.sap)].filter(Boolean));
+    if (saps.size) {   // same course and title, and any student in common (also inside group member lists)
+      const rows = this.sql.exec(`SELECT scan_date, scan_time, id, sap, members FROM records WHERE sub=? AND COALESCE(course_code,'')=? AND LOWER(TRIM(COALESCE(title,'')))=?
+        ORDER BY scanned_at`, sub, r.courseCode || '', (r.title || '').toLowerCase().trim()).toArray();
+      dup = rows.find(x => saps.has(x.sap) || membersOf(x.members).some(m => saps.has(m.sap))) || null;
     }
     r.duplicate = dup ? `Yes (${dup.scan_date} ${dup.scan_time})` : '';
-    this.sql.exec(`INSERT OR REPLACE INTO records (id,sub,scanned_at,scan_date,scan_time,${Object.values(COLS).join(',')},duplicate,source)
-      VALUES (?,?,?,?,?,${Object.keys(COLS).map(() => '?').join(',')},?,?)`,
-      r.id, sub, r.scannedAt, r.scanDate, r.scanTime, ...Object.keys(COLS).map(k => clip(r[k], 300)), r.duplicate, clip(r.source, 20));
+    this.sql.exec(`INSERT OR REPLACE INTO records (id,sub,scanned_at,scan_date,scan_time,${Object.values(COLS).join(',')},duplicate,source,members)
+      VALUES (?,?,?,?,?,${Object.keys(COLS).map(() => '?').join(',')},?,?,?)`,
+      r.id, sub, r.scannedAt, r.scanDate, r.scanTime, ...Object.keys(COLS).map(k => clip(r[k], 300)), r.duplicate, clip(r.source, 20), membersText(r.members));
     return { record: r, duplicateOf: dup ? dup.id : null };
   }
   updateRecord(sub, id, fields) {
     const sets = [], vals = [];
     for (const k of FIELDS) if (k in fields) { sets.push(COLS[k] + '=?'); vals.push(clip(fields[k], 300)); }
+    if ('members' in fields) { sets.push('members=?'); vals.push(membersText(fields.members)); }
     if (!sets.length) return null;
     const res = this.sql.exec(`UPDATE records SET ${sets.join(',')}, edited_at=? WHERE sub=? AND id=?`, ...vals, new Date().toISOString(), sub, id);
     if (!res.rowsWritten) return null;
@@ -112,9 +124,9 @@ export class Store extends DurableObject {
     let n = 0;
     for (const x of list.slice(0, 5000)) {
       if (!x || !/^[\w-]{4,40}$/.test(x.id || '')) continue;
-      this.sql.exec(`INSERT OR REPLACE INTO records (id,sub,scanned_at,scan_date,scan_time,${Object.values(COLS).join(',')},duplicate,source)
-        VALUES (?,?,?,?,?,${Object.keys(COLS).map(() => '?').join(',')},?,?)`,
-        x.id, sub, clip(x.scannedAt, 40), clip(x.scanDate, 12), clip(x.scanTime, 10), ...Object.keys(COLS).map(k => clip(x[k], 300)), clip(x.duplicate, 60), clip(x.source, 20));
+      this.sql.exec(`INSERT OR REPLACE INTO records (id,sub,scanned_at,scan_date,scan_time,${Object.values(COLS).join(',')},duplicate,source,members)
+        VALUES (?,?,?,?,?,${Object.keys(COLS).map(() => '?').join(',')},?,?,?)`,
+        x.id, sub, clip(x.scannedAt, 40), clip(x.scanDate, 12), clip(x.scanTime, 10), ...Object.keys(COLS).map(k => clip(x[k], 300)), clip(x.duplicate, 60), clip(x.source, 20), membersText(x.members));
       n++;
     }
     return n;

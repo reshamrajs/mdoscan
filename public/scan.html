@@ -46,6 +46,14 @@ header a{color:var(--muted);text-decoration:none;font-size:14px}
 .f input,.f select{width:100%;padding:11px 12px;border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--ink);font:inherit}
 .f input.miss{border-color:var(--bad);background:var(--bad-soft)}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.mrow{display:grid;grid-template-columns:22px 1fr 118px 34px;gap:6px;align-items:center;margin-bottom:6px}
+.mrow .n{color:var(--muted);font-size:13px;text-align:right}
+.mrow input{width:100%;min-width:0;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--ink);font:inherit}
+.mrow input.miss{border-color:var(--bad);background:var(--bad-soft)}
+.mrow .x{border:1px solid var(--line);background:transparent;color:var(--muted);border-radius:10px;height:40px;cursor:pointer;font:inherit}
+@media (max-width:520px){.mrow{grid-template-columns:22px 1fr 40px;grid-template-areas:"n mn x" ". ms .";row-gap:4px;margin-bottom:10px}
+  .mrow .n{grid-area:n}.mrow .mn{grid-area:mn}.mrow .ms{grid-area:ms}.mrow .x{grid-area:x}}
+.mlist{margin:3px 0 0;padding-left:18px;font-size:13px;color:var(--muted)}
 .note{padding:10px 12px;border-radius:10px;font-size:14px;margin-bottom:10px}
 .note.warn{background:var(--warn-soft);color:var(--warn)}.note.ok{background:var(--ok-soft);color:var(--ok)}.note.bad{background:var(--bad-soft);color:var(--bad)}
 details{margin:6px 0 10px}summary{color:var(--muted);font-size:14px;font-weight:600;padding:4px 0;cursor:pointer}
@@ -122,10 +130,18 @@ details{margin:6px 0 10px}summary{color:var(--muted);font-size:14px;font-weight:
           </div>
           <div class="f"><label>Subject</label><input id="subject" list="subjects"></div>
           <datalist id="subjects"><option value="Operating Systems"><option value="Algorithms for Intelligent Systems and Robotics"></datalist>
-          <div class="f"><label>Student name</label><input id="name" autocapitalize="words"></div>
+          <div class="f" id="nameF"><label>Student name</label><input id="name" autocapitalize="words"></div>
           <div class="two">
-            <div class="f"><label>SAP ID</label><input id="sap" inputmode="numeric"></div>
+            <div class="f" id="sapF"><label>SAP ID</label><input id="sap" inputmode="numeric"></div>
             <div class="f"><label>Batch</label><input id="batch"></div>
+          </div>
+          <div id="groupBox" class="hide">
+            <div class="two">
+              <div class="f"><label>Project no</label><input id="projectNo" autocapitalize="characters" placeholder="e.g. P06"></div>
+              <div class="f"><label>Group no</label><input id="groupNo" inputmode="numeric"></div>
+            </div>
+            <div class="f"><label>Group members (<span id="mCount">0</span>)</label><div id="members"></div>
+              <button type="button" class="btn sm" id="addMember">+ Add student</button></div>
           </div>
           <div class="f"><label>GitHub repo (if any)</label><input id="github" inputmode="url" autocapitalize="off"></div>
           <details><summary>More details</summary>
@@ -177,7 +193,7 @@ window.MDF = { parseCover, cleanFields, score, goodEnough };
 </script>
 <script>
 const $=id=>document.getElementById(id);
-const FIELDS=['type','courseCode','subject','name','sap','batch','github','title','roll','coverDate','remarks'];
+const FIELDS=['type','courseCode','subject','name','sap','batch','github','title','roll','coverDate','remarks','projectNo','groupNo'];
 const STICKY=['type','courseCode','subject','title'];
 const LS={cache:'mdoscan-cache',queue:'mdoscan-queue',sound:'mdoscan-sound',lock:'mdoscan-sticky'};
 const ls={get(k,d){try{const v=localStorage.getItem(k);return v==null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}},del(k){try{localStorage.removeItem(k)}catch(e){}}};
@@ -364,7 +380,10 @@ async function phoneRead(r){
   const {data}=await w.recognize(ocrCanvas(r));
   const f=MDF.parseCover(data.text||'');const words=data.words||[];
   const conf={sap:fieldConf(words,f.sap,true),name:fieldConf(words,f.name,false)};
-  const sure=conf.sap>=90&&conf.name>=85;
+  conf.members=(f.members||[]).map(m=>({sap:fieldConf(words,m.sap,true),name:fieldConf(words,m.name,false)}));
+  // a project / group cover must have its whole member list read, otherwise the AI (or the teacher) reads it
+  const groupCover=f.type==='Project report'||!!f.groupNo||/s\.?\s*no\b[\s\S]{0,40}sap/i.test(data.text||'');
+  const sure=conf.members.length>1?conf.members.every(c=>c.sap>=90&&c.name>=85):!groupCover&&conf.sap>=90&&conf.name>=85;
   return {fields:f,conf,sure,score:MDF.score(f)+(data.confidence||0)/50+(sure?3:0),text:data.text};
 }
 async function aiRead(imgs,rots){
@@ -394,7 +413,7 @@ async function read(auto){
     try{
       const send=best&&best.score>=4?[imgs[bi]]:imgs;   // orientation already clear? send one turn only
       const r=await aiRead(send,send.length>1?rots:[rots[bi]]);
-      const merged={...(best?best.fields:{})};Object.entries(r.fields||{}).forEach(([k,v])=>{if(v)merged[k]=v});
+      const merged={...(best?best.fields:{})};Object.entries(r.fields||{}).forEach(([k,v])=>{if(Array.isArray(v)?v.length:v)merged[k]=v});
       if(send.length>1){rot=rots[r.index||0];$('preview').src=send[r.index||0]}
       lastSource='ai';fill(MDF.cleanFields(merged));return;
     }catch(e){if(e.message==='signed out'||e.message==='not approved')return;
@@ -405,7 +424,9 @@ async function read(auto){
   lastSource='phone';fill(best?best.fields:{});markDoubt(best);
   $('notes').insertAdjacentHTML('afterbegin','<div class="note warn">Some details could not be read with certainty (highlighted). No AI help is left today, so please check and complete them. Tip: hold the phone straight above the cover in good light.</div>');
 }
-function markDoubt(b){if(!b)return;[['sap',b.conf.sap<90],['name',b.conf.name<85]].forEach(([k,bad])=>{if(bad&&$(k).value)$(k).classList.add('miss')})}
+function markDoubt(b){if(!b)return;[['sap',b.conf.sap<90],['name',b.conf.name<85]].forEach(([k,bad])=>{if(bad&&$(k).value)$(k).classList.add('miss')});
+  $('members').querySelectorAll('.mrow').forEach((r,i)=>{const c=(b.conf.members||[])[i];if(!c)return;
+    if(c.name<85)r.querySelector('.mn').classList.add('miss');if(c.sap<90)r.querySelector('.ms').classList.add('miss')})}
 $('aiBtn').onclick=async()=>{
   if(!img)return;const d=render(rot);busyMsg('Asking the AI…');
   try{const r=await aiRead([d],[rot]);lastSource='ai';fill(r.fields||{})}
@@ -416,6 +437,7 @@ function fill(f){
   $('busy').classList.add('hide');
   FIELDS.forEach(k=>$(k).value=f[k]||'');
   $('type').value=f.type||'Assignment';
+  setMembers(f.members||[]);
   if($('lock').checked&&sticky)STICKY.forEach(k=>{if(!$(k).value||k==='type')$(k).value=sticky[k]||''});
   const notes=[];
   if(!f.sap&&!f.name&&Object.keys(f).length)notes.push('<div class="note warn">Couldn\'t find a name or SAP ID. Rotate the photo so the text is upright and tap “Read again”, or type them in.</div>');
@@ -424,10 +446,45 @@ function fill(f){
   if(Object.keys(f).length)beep(dup||(!f.sap&&!f.name)?'warn':'ok');
   current={fields:f};
 }
-function mark(){['name','sap','subject'].forEach(k=>$(k).classList.toggle('miss',!$(k).value.trim()))}
+function mark(){
+  const g=isGroup();
+  ['name','sap'].forEach(k=>$(k).classList.toggle('miss',!g&&!$(k).value.trim()));
+  $('subject').classList.toggle('miss',!$('subject').value.trim());
+  $('members').querySelectorAll('.mrow').forEach(r=>{const n=r.querySelector('.mn'),s=r.querySelector('.ms');
+    n.classList.toggle('miss',!n.value.trim());s.classList.toggle('miss',!/^\d{8,10}$/.test(s.value.trim()))});
+}
+/* ---------- group project reports: several students on one cover ---------- */
+const isGroup=()=>!$('groupBox').classList.contains('hide');
+function memberRow(m){
+  const d=document.createElement('div');d.className='mrow';
+  d.innerHTML=`<span class="n"></span><input class="mn" placeholder="Student name" autocapitalize="words"><input class="ms" placeholder="SAP ID" inputmode="numeric"><button type="button" class="x" title="Remove this student" aria-label="Remove this student">✕</button>`;
+  d.querySelector('.mn').value=m.name||'';d.querySelector('.ms').value=m.sap||'';
+  d.querySelector('.x').onclick=()=>{d.remove();numberMembers();mark()};
+  d.querySelectorAll('input').forEach(i=>i.addEventListener('input',mark));
+  d.querySelector('.ms').addEventListener('change',()=>{const x=findDup();if(x){showDup(x);beep('warn')}});
+  return d;
+}
+function numberMembers(){const rows=$('members').querySelectorAll('.mrow');rows.forEach((r,i)=>r.querySelector('.n').textContent=i+1);$('mCount').textContent=rows.length}
+function getMembers(){return[...$('members').querySelectorAll('.mrow')].map(r=>({name:r.querySelector('.mn').value.trim(),sap:r.querySelector('.ms').value.trim()})).filter(m=>m.name||m.sap)}
+function showGroup(on){$('groupBox').classList.toggle('hide',!on);$('nameF').classList.toggle('hide',on);$('sapF').classList.toggle('hide',on)}
+function setMembers(list){
+  $('members').innerHTML='';
+  const group=list.length>1||$('type').value==='Project report';
+  if(group&&!list.length)list=[{name:$('name').value,sap:$('sap').value}];
+  if(group)list.forEach(m=>$('members').appendChild(memberRow(m)));
+  numberMembers();showGroup(group);
+}
+$('addMember').onclick=()=>{const r=memberRow({});$('members').appendChild(r);numberMembers();mark();r.querySelector('.mn').focus()};
+$('type').addEventListener('change',()=>{
+  if($('type').value==='Project report'&&!isGroup())setMembers([]);
+  else if($('type').value!=='Project report'&&isGroup()&&getMembers().length<=1){const m=getMembers()[0]||{};$('name').value=m.name||'';$('sap').value=m.sap||'';$('members').innerHTML='';showGroup(false)}
+  mark();
+});
 ['name','sap','subject'].forEach(k=>$(k).addEventListener('input',mark));
-function findDup(){const sap=$('sap').value.trim();if(!sap)return null;const cc=$('courseCode').value.trim().toUpperCase(),t=$('title').value.trim().toLowerCase();
-  return records.find(r=>r.sap===sap&&(r.courseCode||'')===cc&&(r.title||'').toLowerCase().trim()===t)}
+function findDup(){
+  const saps=new Set((isGroup()?getMembers().map(m=>m.sap):[$('sap').value.trim()]).filter(Boolean));if(!saps.size)return null;
+  const cc=$('courseCode').value.trim().toUpperCase(),t=$('title').value.trim().toLowerCase();
+  return records.find(r=>(r.courseCode||'')===cc&&(r.title||'').toLowerCase().trim()===t&&(saps.has(r.sap)||(r.members||[]).some(m=>saps.has(m.sap))))}
 function showDup(d){const ex=$('dupNote');if(ex)ex.remove();
   $('notes').insertAdjacentHTML('beforeend',`<div class="note warn" id="dupNote">⚠ Already scanned on ${esc(d.scanDate)} at ${esc(d.scanTime)}. Saving again marks it as a duplicate.</div>`)}
 $('sap').addEventListener('change',()=>{const d=findDup();if(d){showDup(d);beep('warn')}});
@@ -436,7 +493,9 @@ $('sap').addEventListener('change',()=>{const d=findDup();if(d){showDup(d);beep(
 $('form').onsubmit=async e=>{
   e.preventDefault();
   const f={};FIELDS.forEach(k=>f[k]=$(k).value.trim());f.courseCode=f.courseCode.toUpperCase();
-  if(!f.name&&!f.sap){beep('warn');toast('Add at least a name or SAP ID');return}
+  f.members=isGroup()?getMembers():[];
+  if(f.members.length){f.name=f.members[0].name;f.sap=f.members[0].sap}else{f.projectNo='';f.groupNo=''}
+  if(!f.name&&!f.sap){beep('warn');toast(isGroup()?'Add at least one student':'Add at least a name or SAP ID');return}
   if($('lock').checked){sticky={};STICKY.forEach(k=>sticky[k]=f[k]);ls.set(LS.lock,sticky)}
   $('saveBtn').disabled=true;$('saveBtn').textContent='Saving…';
   try{
@@ -455,7 +514,12 @@ $('form').onsubmit=async e=>{
 $('discard').onclick=reset;
 function reset(){current=null;img=null;rot=0;$('review').classList.add('hide');$('form').classList.add('hide');$('capture').classList.remove('hide');window.scrollTo(0,0)}
 function itemHTML(r,withDel){
-  return `<div class="it"><div><b>${esc(r.name||'—')}</b> · ${esc(r.sap)}<br><span class="m">${[r.type,r.subject||r.courseCode,r.batch].filter(Boolean).map(esc).join(' · ')}</span>
+  const g=(r.members||[]).length>1;
+  const head=g?`<b>${esc([r.groupNo&&'Group '+r.groupNo,r.projectNo].filter(Boolean).join(' · ')||'Group')}</b> · ${r.members.length} students`
+    :`<b>${esc(r.name||'—')}</b> · ${esc(r.sap)}`;
+  return `<div class="it"><div>${head}<br><span class="m">${[r.type,r.subject||r.courseCode,r.batch&&'Batch '+r.batch].filter(Boolean).map(esc).join(' · ')}</span>
+  ${r.title?`<br><span class="m">${esc(r.title)}</span>`:''}
+  ${g?`<ol class="mlist">${r.members.map(m=>`<li>${esc(m.name||'—')} · ${esc(m.sap)}</li>`).join('')}</ol>`:''}
   ${r.github?`<br><a href="${esc(r.github)}" target="_blank" rel="noopener" class="m" style="word-break:break-all">${esc(r.github.replace(/^https:\/\//,''))}</a>`:''}
   <br><span class="m">🕒 ${esc(r.scanDate)} ${esc(r.scanTime)}</span></div>
   <div style="text-align:right">${r.pending?'<span class="chip w">waiting</span>':r.duplicate?'<span class="chip w">duplicate</span>':'<span class="chip">saved</span>'}
@@ -468,7 +532,7 @@ function drawList(){
   const subs=[...new Set(records.map(r=>r.subject).filter(Boolean))].sort();const sel=$('fSub').value;
   $('fSub').innerHTML='<option value="">All subjects</option>'+subs.map(s=>`<option ${s===sel?'selected':''}>${esc(s)}</option>`).join('');
   const q=$('q').value.toLowerCase().trim(),ft=$('fType').value,fs=$('fSub').value;
-  const rows=records.filter(r=>(!ft||r.type===ft)&&(!fs||r.subject===fs)&&(!q||[r.name,r.sap,r.subject,r.batch,r.courseCode,r.title,r.roll].join(' ').toLowerCase().includes(q)));
+  const rows=records.filter(r=>(!ft||r.type===ft)&&(!fs||r.subject===fs)&&(!q||[r.name,r.sap,r.subject,r.batch,r.courseCode,r.title,r.roll,r.projectNo,r.groupNo,...(r.members||[]).flatMap(m=>[m.name,m.sap])].join(' ').toLowerCase().includes(q)));
   $('listInfo').textContent=`${rows.length} of ${records.length} records`;
   $('list').innerHTML=rows.slice(0,300).map(r=>itemHTML(r,true)).join('')||'<div class="muted">No records.</div>';
 }
