@@ -59,6 +59,10 @@ details{margin:6px 0 10px}summary{color:var(--muted);font-size:14px;font-weight:
 .search{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--ink);font:inherit;margin-bottom:8px}
 .toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:12px 18px;border-radius:12px;font-weight:600;font-size:15px;opacity:0;transition:.25s;pointer-events:none;max-width:90%;z-index:9}
 .toast.on{opacity:1}
+.pills button{border:1px solid var(--line);background:var(--panel);color:var(--muted);padding:5px 12px;border-radius:99px;font:inherit;font-size:13.5px;cursor:pointer}
+.pills button.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.uact{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
+.chip.ok{background:var(--ok-soft);color:var(--ok)}.chip.bad{background:var(--bad-soft);color:var(--bad)}
 .hide{display:none!important}
 .muted{color:var(--muted);font-size:13.5px}
 </style>
@@ -85,8 +89,15 @@ details{margin:6px 0 10px}summary{color:var(--muted);font-size:14px;font-weight:
     <div id="gateMsg" class="note bad hide" style="margin-top:12px;text-align:left"></div>
   </div>
 
+  <div id="pending" class="card hide" style="text-align:center;padding:26px 16px">
+    <div style="font-size:40px" id="pIcon">⏳</div>
+    <b style="font-size:18px" id="pTitle">Waiting for approval</b>
+    <p class="muted" id="pText">Your request has been sent to the admin. You can use MDoScan as soon as it is approved. You can close this page and come back later.</p>
+    <div class="row" style="margin-top:12px"><button class="btn" id="pCheck">↻ Check again</button><button class="btn ghost" id="pOut">Sign out</button></div>
+  </div>
+
   <div id="main" class="hide">
-    <div class="tabs"><button data-t="scan" class="on">📷 Scan</button><button data-t="list">📋 Records</button></div>
+    <div class="tabs"><button data-t="scan" class="on">📷 Scan</button><button data-t="list">📋 Records</button><button data-t="users" class="hide" id="usersTab">👥 Users <span id="pendBadge" class="chip w hide" style="margin-left:2px"></span></button></div>
     <div class="stats"><div class="stat"><b id="sToday">–</b><span>scanned today</span></div><div class="stat"><b id="sTotal">–</b><span>total saved</span></div></div>
     <div id="queueNote" class="note warn hide"></div>
 
@@ -129,6 +140,15 @@ details{margin:6px 0 10px}summary{color:var(--muted);font-size:14px;font-weight:
         </form>
       </div>
       <div class="card"><b style="font-size:15px">Just scanned</b><div id="recent"><div class="muted" style="padding-top:6px">Nothing yet.</div></div></div>
+    </section>
+
+    <section id="tUsers" class="hide">
+      <div class="card">
+        <b style="font-size:15px">Users</b>
+        <p class="muted">Everyone who signed in. New users wait here until you approve them. Each user's scans stay private to that user.</p>
+        <div class="pills" id="uFilter" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px"></div>
+        <div id="users"><div class="muted">Loading…</div></div>
+      </div>
     </section>
 
     <section id="tList" class="hide">
@@ -181,6 +201,7 @@ $('sndBtn').onclick=()=>{soundOn=!soundOn;ls.set(LS.sound,soundOn);drawSnd();if(
 async function api(path,opt={}){
   const r=await fetch('/api/'+path,{credentials:'same-origin',...opt,headers:{...(opt.body?{'content-type':'application/json'}:{}),...(opt.headers||{})}});
   if(r.status===401&&!['login','dev-login','me'].includes(path)){showGate('Your session ended. Please sign in again.');throw new Error('signed out')}
+  if(r.status===403&&!path.startsWith('admin')){const d=await r.clone().json().catch(()=>({}));if(d.status){showPending(USER,d.status);throw new Error('not approved')}}
   const ct=r.headers.get('content-type')||'';
   const data=ct.includes('json')?await r.json():await r.blob();
   if(!r.ok)throw new Error(data&&data.error||('HTTP '+r.status));
@@ -204,20 +225,37 @@ async function showGate(msg){
 }
 async function onCredential(resp){
   gateMsg('');
-  try{const d=await api('login',{method:'POST',body:JSON.stringify({credential:resp.credential})});start(d.user)}
+  try{await api('login',{method:'POST',body:JSON.stringify({credential:resp.credential})});await enter()}
   catch(e){gateMsg(e.message)}
 }
-$('devBtn').onclick=async()=>{try{const d=await api('dev-login',{method:'POST',body:JSON.stringify({email:$('devEmail').value.trim()})});start(d.user)}catch(e){gateMsg(e.message)}};
+$('devBtn').onclick=async()=>{try{await api('dev-login',{method:'POST',body:JSON.stringify({email:$('devEmail').value.trim()})});await enter()}catch(e){gateMsg(e.message)}};
+/** After sign-in: approved users get the app, others the waiting screen. */
+async function enter(){
+  const d=await api('me');
+  if(d.status==='approved')start(d.user,d.isAdmin);else showPending(d.user,d.status);
+}
+function showPending(user,status){
+  USER=user||USER;
+  ['gate','main'].forEach(id=>$(id).classList.add('hide'));$('pending').classList.remove('hide');
+  if(USER){$('uName').textContent=USER.name||USER.email;$('uEmail').textContent=USER.email;if(USER.picture)$('avatar').src=USER.picture;$('who').classList.remove('hide')}
+  const blocked=status==='blocked';
+  $('pIcon').textContent=blocked?'⛔':'⏳';$('pTitle').textContent=blocked?'Access removed':'Waiting for approval';
+  $('pText').textContent=blocked?'The admin has not allowed this account to use MDoScan. Contact the admin if you think this is a mistake.'
+    :'Your request has been sent to the admin. You can use MDoScan as soon as it is approved. You can close this page and come back later.';
+}
+$('pCheck').onclick=async()=>{const b=$('pCheck');b.disabled=true;try{await enter()}catch(e){}finally{b.disabled=false}};
+$('pOut').onclick=()=>$('signOut').click();
 $('signOut').onclick=async()=>{
   if(queue.length&&!confirm(queue.length+' scan(s) have not uploaded yet and will be lost. Sign out anyway?'))return;
   try{await api('logout',{method:'POST'})}catch(e){}
   ls.del(ukey(LS.cache));ls.del(ukey(LS.queue));   // don't leave student data on a shared phone
   if(window.google&&google.accounts)google.accounts.id.disableAutoSelect();
-  recent=[];drawRecent();showGate('');
+  recent=[];drawRecent();$('pending').classList.add('hide');$('usersTab').classList.add('hide');showGate('');
 };
 
-function start(user){
-  USER=user;records=ls.get(ukey(LS.cache),[]);queue=ls.get(ukey(LS.queue),[]);
+function start(user,isAdmin){
+  USER=user;$('pending').classList.add('hide');
+  $('usersTab').classList.toggle('hide',!isAdmin);if(isAdmin)loadUsers();records=ls.get(ukey(LS.cache),[]);queue=ls.get(ukey(LS.queue),[]);
   // one-time clean-up of the old passcode version: unsent scans move into this account, the rest is removed
   const oldQ=ls.get('mdoscan-queue',[]);if(Array.isArray(oldQ)&&oldQ.length){queue=queue.concat(oldQ);ls.set(ukey(LS.queue),queue)}
   ['mdoscan-key','mdoscan-cache','mdoscan-queue'].forEach(k=>ls.del(k));
@@ -248,8 +286,9 @@ window.addEventListener('online',flushQueue);
 /* ---------- tabs ---------- */
 document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{
   document.querySelectorAll('.tabs button').forEach(x=>x.classList.toggle('on',x===b));
-  $('tScan').classList.toggle('hide',b.dataset.t!=='scan');$('tList').classList.toggle('hide',b.dataset.t!=='list');
+  ['scan','list','users'].forEach(t=>$('t'+t[0].toUpperCase()+t.slice(1)).classList.toggle('hide',b.dataset.t!==t));
   if(b.dataset.t==='list'){drawList();refresh()}
+  if(b.dataset.t==='users')loadUsers();
 });
 
 /* ---------- image capture ---------- */
@@ -362,8 +401,41 @@ $('imp').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)re
     const r=await api('import',{method:'POST',body:JSON.stringify({records:list})});toast(`Restored ${r.imported} records`);setTimeout(refresh,1500);
   }catch(err){toast('Restore failed: '+err.message)}};
 
+/* ---------- admin: users ---------- */
+let users=[], uFilter='pending';
+function ago(iso){if(!iso)return'';const m=Math.round((Date.now()-new Date(iso).getTime())/60000);
+  return m<1?'just now':m<60?m+' min ago':m<1440?Math.round(m/60)+' h ago':new Date(iso).toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'})}
+async function loadUsers(){
+  try{const d=await api('admin/users');users=d.users;drawUsers()}catch(e){$('users').innerHTML=`<div class="note bad">${esc(e.message)}</div>`}
+}
+function drawUsers(){
+  const n={pending:0,approved:0,blocked:0};users.forEach(u=>n[u.status]=(n[u.status]||0)+1);
+  $('pendBadge').textContent=n.pending;$('pendBadge').classList.toggle('hide',!n.pending);
+  $('uFilter').innerHTML=[['pending','Waiting'],['approved','Approved'],['blocked','Blocked'],['all','All']]
+    .map(([k,l])=>`<button class="${uFilter===k?'on':''}" data-f="${k}">${l} (${k==='all'?users.length:n[k]||0})</button>`).join('');
+  $('uFilter').querySelectorAll('button').forEach(b=>b.onclick=()=>{uFilter=b.dataset.f;drawUsers()});
+  const list=users.filter(u=>uFilter==='all'||u.status===uFilter);
+  const chip={pending:'<span class="chip w">waiting</span>',approved:'<span class="chip ok">approved</span>',blocked:'<span class="chip bad">blocked</span>'};
+  $('users').innerHTML=list.map(u=>{const me=USER&&u.email===USER.email;return `<div class="it" style="align-items:flex-start">
+    <div style="display:flex;gap:10px;min-width:0">${u.picture?`<img src="${esc(u.picture)}" referrerpolicy="no-referrer" alt="" style="width:34px;height:34px;border-radius:50%;flex:none">`:'<div style="width:34px;height:34px;border-radius:50%;background:var(--soft);flex:none"></div>'}
+    <div style="min-width:0"><b>${esc(u.name||u.email)}</b>${me?' <span class="chip">you · admin</span>':''}<br><span class="m" style="word-break:break-all">${esc(u.email)}</span>
+    <br><span class="m">Requested ${esc(ago(u.requestedAt))} · last seen ${esc(ago(u.lastSeen))}</span>
+    ${me?'':`<div class="uact">${u.status!=='approved'?`<button class="btn sm pri" data-a="approve" data-s="${esc(u.sub)}">✓ Approve</button>`:''}${u.status!=='blocked'?`<button class="btn sm" data-a="block" data-s="${esc(u.sub)}">${u.status==='pending'?'✕ Reject':'⛔ Block'}</button>`:''}<button class="btn ghost sm" data-a="remove" data-s="${esc(u.sub)}">Remove</button></div>`}
+    </div></div><div>${chip[u.status]||''}</div></div>`}).join('')||`<div class="muted" style="padding:8px 0">${uFilter==='pending'?'No one is waiting for approval.':'No users here.'}</div>`;
+  $('users').querySelectorAll('button[data-a]').forEach(b=>b.onclick=()=>userAction(b.dataset.s,b.dataset.a,b));
+}
+async function userAction(sub,action,btn){
+  const u=users.find(x=>x.sub===sub);
+  if(action==='remove'&&!confirm(`Remove ${u.email} from the list? Their saved records are kept. If they sign in again they will need approval again.`))return;
+  if(action==='block'&&u.status==='approved'&&!confirm(`Block ${u.email}? They will no longer be able to scan or see their records.`))return;
+  btn.disabled=true;
+  try{await api('admin/users/'+encodeURIComponent(sub),{method:'POST',body:JSON.stringify({action})});
+    beep(action==='approve'?'saved':'ok');toast(action==='approve'?`Approved ${u.email}`:action==='block'?`Blocked ${u.email}`:`Removed ${u.email}`);await loadUsers()}
+  catch(e){toast(e.message);btn.disabled=false}
+}
+
 /* ---------- boot: already signed in? ---------- */
-api('me').then(d=>start(d.user)).catch(()=>showGate(''));
+enter().catch(()=>showGate(''));
 </script>
 </body>
 </html>

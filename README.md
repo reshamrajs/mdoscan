@@ -24,6 +24,7 @@ There's nothing to install. Each Google account has its own private records: you
 - **Offline:** scans made without internet are kept on the phone and uploaded automatically later
 - **Backup:** ⬇ JSON downloads the full backup, and ⬆ Restore JSON brings it back. ⬇ CSV opens cleanly in Excel, with SAP IDs kept as text.
 - **Google sign-in:** the Google ID token is checked on the server (signature, app ID, expiry), then a signed HttpOnly session cookie lasts 30 days. Records are stored under each account's Google ID, so one user can never read or change another's. Signing out clears that account's cached records from the phone.
+- **Admin approval:** new users wait until an admin approves them. Admins are set in the `ADMIN_EMAILS` secret, and their **👥 Users** tab lists everyone with Approve, Reject/Block and Remove buttons. Admins manage access but can't see other users' records. Blocking someone stops them at once, and their records are kept if you approve them again.
 - **Limits:** optional `ALLOWED_EMAILS` (for example `@upes.ac.in, someone@gmail.com`) and `DAILY_SCAN_LIMIT` (default 300 AI reads per user per day) keep AI usage in check
 
 Models: `@cf/meta/llama-4-scout-17b-16e-instruct`, with `@cf/mistralai/mistral-small-3.1-24b-instruct` as a backup. On five real cover photos (two of them sideways), every SAP ID, name, subject, type and GitHub link came out correct after the automatic rotation. One batch was shortened ("B1" instead of "1 (B.Tech CSE AI & ML B1)"), which is why every scan is shown for a check before saving.
@@ -40,10 +41,11 @@ npx wrangler pages project create <name> --production-branch main
 npx wrangler kv namespace create MDOSCAN_DATA                      # put the id in wrangler.toml
 npx wrangler pages secret put GOOGLE_CLIENT_ID --project-name <name>
 npx wrangler pages secret put SESSION_SECRET --project-name <name>   # any long random string
+npx wrangler pages secret put ADMIN_EMAILS --project-name <name>     # who approves users; empty = everyone approved
 npx wrangler pages secret put ALLOWED_EMAILS --project-name <name>   # optional
 npx wrangler pages deploy --branch main
 ```
-For local development, create `.dev.vars` with `SESSION_SECRET=…`, `GOOGLE_CLIENT_ID=…` and, optionally, `DEV_LOGIN=1`.
+For local development, create `.dev.vars` with `SESSION_SECRET=…`, `GOOGLE_CLIENT_ID=…`, `ADMIN_EMAILS=admin@example.com` and, optionally, `DEV_LOGIN=1`.
 `DEV_LOGIN` lets you sign in as any email without Google. It only works on localhost. Then run `npx wrangler pages dev`.
 
 ## Submission Desk

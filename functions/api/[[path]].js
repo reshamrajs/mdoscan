@@ -13,9 +13,14 @@ import { googleKeys, verifyGoogleIdToken, signSession, readSession, getCookie, e
  *   PUT    /api/records/:id      {record}          -> updated record
  *   DELETE /api/records/:id
  *   GET    /api/export?format=json|csv             -> file download
- * Config: GOOGLE_CLIENT_ID (var), SESSION_SECRET (secret), optional ALLOWED_EMAILS ("a@x.com, @upes.ac.in"),
+ *   GET    /api/admin/users                        -> all users with status            (admin only)
+ *   POST   /api/admin/users/:sub {action}          -> approve | block | remove          (admin only)
+ * New users start as "pending" until an admin approves them. Admins (ADMIN_EMAILS) are always approved.
+ * If ADMIN_EMAILS is empty, everyone who signs in is approved automatically.
+ * Config: GOOGLE_CLIENT_ID, SESSION_SECRET, ADMIN_EMAILS (secrets), optional ALLOWED_EMAILS ("a@x.com, @upes.ac.in"),
  *         optional DAILY_SCAN_LIMIT (default 300 AI reads per user per day).
- * Bindings: AI (Workers AI), DATA (KV namespace). KV keys: u:<google-sub>:r:<record-id>, q:<sub>:<date> (daily count).
+ * Bindings: AI (Workers AI), DATA (KV namespace).
+ * KV keys: u:<google-sub>:r:<record-id> (records), user:<sub> (profile + status), q:<sub>:<date> (daily AI count).
  */
 
 const MODELS = ['@cf/meta/llama-4-scout-17b-16e-instruct', '@cf/mistralai/mistral-small-3.1-24b-instruct'];
@@ -206,6 +211,44 @@ async function underDailyLimit(env, sub) {
   return true;
 }
 
+/* ---------- users and approval ---------- */
+const isAdminEmail = (env, email) => !!String(env.ADMIN_EMAILS || '').trim() && emailAllowed(email, env.ADMIN_EMAILS);
+
+async function getProfile(env, sub) { return env.DATA.get('user:' + sub, 'json'); }
+async function saveProfile(env, p) {
+  await env.DATA.put('user:' + p.sub, JSON.stringify(p), { metadata: p });
+  return p;
+}
+/** Creates the profile on first sign-in, keeps admin approved, refreshes name/photo and last-seen (at most hourly). */
+async function ensureProfile(env, s) {
+  const admin = isAdminEmail(env, s.email);
+  const autoApprove = !String(env.ADMIN_EMAILS || '').trim();
+  const now = new Date().toISOString();
+  let p = await getProfile(env, s.sub);
+  if (!p) {
+    p = { sub: s.sub, email: s.email, name: clip(s.name, 80), picture: clip(s.picture, 300), status: admin || autoApprove ? 'approved' : 'pending', requestedAt: now, lastSeen: now };
+    if (p.status === 'approved') p.approvedAt = now;
+    return saveProfile(env, p);
+  }
+  let dirty = false;
+  if (admin && p.status !== 'approved') { p.status = 'approved'; p.approvedAt = now; dirty = true; }
+  if (s.name && p.name !== clip(s.name, 80)) { p.name = clip(s.name, 80); dirty = true; }
+  if (s.picture && p.picture !== clip(s.picture, 300)) { p.picture = clip(s.picture, 300); dirty = true; }
+  if (!p.lastSeen || Date.now() - new Date(p.lastSeen).getTime() > 3600_000) { p.lastSeen = now; dirty = true; }
+  return dirty ? saveProfile(env, p) : p;
+}
+async function listProfiles(env) {
+  const out = [];
+  let cursor;
+  do {
+    const page = await env.DATA.list({ prefix: 'user:', cursor });
+    for (const k of page.keys) out.push(k.metadata && k.metadata.sub ? k.metadata : await env.DATA.get(k.name, 'json'));
+    cursor = page.list_complete ? null : page.cursor;
+  } while (cursor);
+  const order = { pending: 0, approved: 1, blocked: 2 };
+  return out.filter(Boolean).sort((a, b) => (order[a.status] - order[b.status]) || String(b.requestedAt).localeCompare(String(a.requestedAt)));
+}
+
 /* ---------- router ---------- */
 export async function onRequest({ request, env, params }) {
   const path = (params.path || []).join('/');
@@ -245,7 +288,34 @@ export async function onRequest({ request, env, params }) {
     if (!emailAllowed(session.email, env.ALLOWED_EMAILS)) return json({ error: 'Not allowed' }, 403);
     const sub = session.sub;
 
-    if (path === 'me') return json({ user: { email: session.email, name: session.name, picture: session.picture } });
+    const profile = await ensureProfile(env, session);
+    const admin = isAdminEmail(env, session.email);
+
+    if (path === 'me') return json({ user: { email: session.email, name: session.name, picture: session.picture }, status: profile.status, isAdmin: admin });
+
+    if (path.startsWith('admin/')) {
+      if (!admin) return json({ error: 'Admins only' }, 403);
+      if (path === 'admin/users' && method === 'GET') return json({ users: await listProfiles(env), me: sub });
+      const am = path.match(/^admin\/users\/([\w.-]{1,80})$/);
+      if (am && method === 'POST') {
+        const { action } = await request.json();
+        if (am[1] === sub) return json({ error: 'You cannot change your own access' }, 400);
+        const p = await getProfile(env, am[1]);
+        if (!p) return json({ error: 'User not found' }, 404);
+        if (isAdminEmail(env, p.email)) return json({ error: 'Admins are always approved' }, 400);
+        const now = new Date().toISOString();
+        if (action === 'approve') { p.status = 'approved'; p.approvedAt = now; p.approvedBy = session.email; }
+        else if (action === 'block') { p.status = 'blocked'; p.blockedAt = now; }
+        else if (action === 'remove') { await env.DATA.delete('user:' + p.sub); return json({ ok: true, removed: p.sub }); }
+        else return json({ error: 'action must be approve, block or remove' }, 400);
+        return json({ user: await saveProfile(env, p) });
+      }
+      return json({ error: 'not found' }, 404);
+    }
+
+    // only approved users can scan and use records
+    if (profile.status !== 'approved')
+      return json({ error: profile.status === 'blocked' ? 'Your access has been removed by the admin' : 'Waiting for admin approval', status: profile.status }, 403);
 
     if (path === 'extract' && method === 'POST') {
       if (!(await underDailyLimit(env, sub))) return json({ error: 'Daily scan limit reached, try again tomorrow' }, 429);
