@@ -1,0 +1,18 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+type: software
+title: "mdoscan"
+abstract: "Scan hard-copy assignment & lab-file covers with your phone and log them to your own Google Sheet"
+authors:
+  - family-names: Shivwanshi
+    given-names: "Resham Raj"
+    affiliation: "School of Computer Science, UPES, Dehradun, India"
+repository-code: "https://github.com/reshamrajs/mdoscan"
+url: "https://mdoscan.pages.dev"
+keywords:
+  - "cloudflare-pages"
+  - "education"
+  - "google-apps-script"
+  - "google-sheets"
+  - "ocr"
+  - "teachers"
